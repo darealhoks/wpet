@@ -163,7 +163,7 @@ static void climb(void) {
         if (w && reach(w, c) && (vy < 0 ? f1 <= w->y && w->y < f0 : f0 < w->y && w->y <= f1)) land = w;
     }
     int ny = f1 - SPR, blocked = vy < 0 ? ny < 0 : f1 >= oh;
-    if (land && (blocked || rand() & 1)) {
+    if (land && (vy < 0 || blocked || rand() & 1)) { // going up she takes the first top: nothing beside her above it
         set(WALK);
         stand_on(land);
         dir = land->x + land->w / 2 > c ? 1 : -1;
