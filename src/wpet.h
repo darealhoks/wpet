@@ -34,6 +34,6 @@ const char *kwm_focus(void);                          // last focused output nam
 // pet.c
 void pet_init(void);
 enum { IN_MOVE, IN_GRAB, IN_DROP, IN_PET, IN_NAP };
-int  pet_input(int ev, int x, int y);                 // pointer on her, output-local logical; 1 if a redraw is due
+int  pet_input(int ev, int dx, int dy);               // pointer on her, IN_MOVE carries a logical px delta; 1 if a redraw is due
 long pet_changed(void);                               // windows, outputs or input changed; both return ms until next tick, 0 = disarm
 long pet_tick(void);

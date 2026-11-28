@@ -18,7 +18,7 @@ enum {
     REGISTRY_BIND = 0, REGISTRY_EV_GLOBAL = 0, REGISTRY_EV_REMOVE = 1,
     COMPOSITOR_CREATE_SURFACE = 0,
     SHM_CREATE_POOL = 0, POOL_CREATE_BUFFER = 0, SHM_ARGB8888 = 0,
-    SURFACE_DESTROY = 0, SURFACE_ATTACH = 1, SURFACE_FRAME = 3,
+    SURFACE_DESTROY = 0, SURFACE_ATTACH = 1,
     SURFACE_COMMIT = 6, SURFACE_SET_BUFFER_SCALE = 8, SURFACE_DAMAGE_BUFFER = 9,
     OUTPUT_EV_GEOMETRY = 0, OUTPUT_EV_MODE = 1, OUTPUT_EV_SCALE = 3, OUTPUT_EV_NAME = 4,
     LSHELL_GET_LAYER_SURFACE = 0, LAYER_TOP = 2,
@@ -26,7 +26,8 @@ enum {
     LS_SET_KEYBOARD = 4, LS_ACK_CONFIGURE = 6, LS_DESTROY = 7,
     LS_EV_CONFIGURE = 0, LS_EV_CLOSED = 1, ANCHOR_TOP = 1, ANCHOR_LEFT = 4,
     SEAT_GET_POINTER = 0, SEAT_EV_CAPS = 0, SEAT_CAP_POINTER = 1,
-    PTR_EV_ENTER = 0, PTR_EV_LEAVE = 1, PTR_EV_MOTION = 2, PTR_EV_BUTTON = 3,
+    PTR_EV_ENTER = 0, PTR_EV_LEAVE = 1, PTR_EV_BUTTON = 3,
+    RELMGR_GET_RELATIVE_POINTER = 1, REL_EV_MOTION = 0,
     BTN_LEFT = 0x110, BTN_RIGHT = 0x111, BTN_MIDDLE = 0x112,
 };
 
@@ -39,8 +40,8 @@ static int fd = -1;
 static uint32_t next_id = ID_REGISTRY;
 static uint32_t rbuf[2048];
 static int rlen;
-static uint32_t compositor, shm, lshell, sync_cb, seat, pointer;
-static int ptr_on, ptr_x, ptr_y, ptr_dirty; // ptr_x/y surface-local logical px
+static uint32_t compositor, shm, lshell, sync_cb, seat, pointer, relmgr, relptr;
+static int ptr_on, ptr_dirty, rel_x, rel_y; // rel_x/y: sub-pixel motion remainder, wl_fixed
 static int sync_done;
 static Out outs[MAX_OUT];
 
@@ -52,9 +53,7 @@ static struct {
     uint32_t surf, ls;
     int out, configured;
     const uint32_t *shown, *want;
-    int x, y;                // wanted margin
-    int cx, cy, ax, ay;      // committed margin, margin the compositor has applied
-    uint32_t frame;          // callback pending: one commit in flight while under the pointer
+    int x, y;                // margin
 } pet = { .out = -1 };
 
 static _Noreturn void die(const char *fmt, ...) {
@@ -157,17 +156,10 @@ static void pet_destroy(void) {
     pet.out = -1;
     pet.configured = 0;
     pet.shown = NULL;
-    pet.frame = 0;
     busy[0] = busy[1] = 0;   // surface gone, the compositor drops its hold on them
 }
 
 static void pet_commit(void) {
-    if (pet.frame) return; // the done handler commits whatever is wanted by then
-    pet.cx = pet.x;
-    pet.cy = pet.y;
-    // only under the pointer: an off-screen surface (spawn at y<0) never gets a done
-    if (ptr_on) REQ(pet.surf, SURFACE_FRAME, pet.frame = new_id());
-    else { pet.ax = pet.cx; pet.ay = pet.cy; }
     REQ(pet.ls, LS_SET_MARGIN, (uint32_t)pet.y, 0, 0, (uint32_t)pet.x);
     if (pet.want != pet.shown) {
         int b = !busy[0] ? 0 : !busy[1] ? 1 : -1;
@@ -204,6 +196,8 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
             lshell = gbind(a[0], iface, 1);
         else if (!seat && !strcmp(iface, "wl_seat"))
             seat = gbind(a[0], iface, 1); // v1: no frame/axis_source events to skip
+        else if (!relmgr && !strcmp(iface, "zwp_relative_pointer_manager_v1"))
+            relmgr = gbind(a[0], iface, 1);
         else if (!strcmp(iface, "wl_output") && ver >= 4) {
             int i = 0;
             for (; i < MAX_OUT && outs[i].id; i++) {}
@@ -221,36 +215,35 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         return;
     }
     if (obj == sync_cb) { sync_cb = 0; sync_done = 1; return; }
-    if (pet.frame && obj == pet.frame) {
-        pet.frame = 0;
-        pet.ax = pet.cx;
-        pet.ay = pet.cy;
-        if (pet.want != pet.shown || pet.x != pet.cx || pet.y != pet.cy) pet_commit();
-        return;
-    }
     if (seat && obj == seat) {
         if (op == SEAT_EV_CAPS && len >= 4 && a[0] & SEAT_CAP_POINTER && !pointer) {
             pointer = new_id();
             REQ(seat, SEAT_GET_POINTER, pointer);
+            if (relmgr) REQ(relmgr, RELMGR_GET_RELATIVE_POINTER, relptr = new_id(), pointer);
         }
         return;
     }
     if (pointer && obj == pointer) {
-        // during a held button the compositor keeps sending motion to this surface (implicit grab)
+        // a held button keeps focus here (implicit grab), so relative motion and the release still arrive
         if (op == PTR_EV_ENTER) ptr_on = len >= 16 && pet.surf && a[1] == pet.surf;
         else if (op == PTR_EV_LEAVE) { if (ptr_on) ptr_dirty |= pet_input(IN_DROP, 0, 0); ptr_on = 0; }
         if (!ptr_on) return;
-        int ev = -1;
-        if ((op == PTR_EV_ENTER && len >= 16) || (op == PTR_EV_MOTION && len >= 12)) {
-            int k = op == PTR_EV_ENTER ? 2 : 1;
-            ptr_x = (int32_t)a[k] / 256;
-            ptr_y = (int32_t)a[k + 1] / 256;
-            ev = IN_MOVE;
-        } else if (op == PTR_EV_BUTTON && len >= 16) {
-            ev = a[2] == BTN_LEFT ? (a[3] ? IN_GRAB : IN_DROP)
+        if (op != PTR_EV_BUTTON || len < 16) return;
+        int ev = a[2] == BTN_LEFT ? (a[3] ? IN_GRAB : IN_DROP)
                : !a[3] ? -1 : a[2] == BTN_RIGHT ? IN_PET : a[2] == BTN_MIDDLE ? IN_NAP : -1;
-        }
-        if (ev >= 0) ptr_dirty |= pet_input(ev, pet.ax + ptr_x, pet.ay + ptr_y); // local coords are against the applied margin
+        if (ev == IN_GRAB) rel_x = rel_y = 0;
+        if (ev >= 0) ptr_dirty |= pet_input(ev, 0, 0);
+        return;
+    }
+    // deltas, not surface-local coords: those are against a margin the compositor may not have applied yet
+    if (relptr && obj == relptr) {
+        if (op != REL_EV_MOTION || len < 16 || !ptr_on) return;
+        rel_x += (int32_t)a[2];
+        rel_y += (int32_t)a[3];
+        int dx = rel_x / 256, dy = rel_y / 256;
+        rel_x -= dx * 256;
+        rel_y -= dy * 256;
+        if (dx || dy) ptr_dirty |= pet_input(IN_MOVE, dx, dy);
         return;
     }
     if (obj == bufs[0] || obj == bufs[1]) {
@@ -360,6 +353,7 @@ int wl_init(void) {
     if (!compositor) die("no wl_compositor v4");
     if (!shm) die("no wl_shm");
     if (!lshell) die("no zwlr_layer_shell_v1");
+    if (!relmgr) fputs("wpet: no zwp_relative_pointer_manager_v1, dragging disabled\n", stderr);
     for (int tries = 0, unnamed = 1; unnamed; tries++) {
         roundtrip();
         unnamed = 0;
@@ -430,8 +424,6 @@ void wl_pet_show(int o, const uint32_t *argb, int x, int y) {
     REQ(pet.ls, LS_SET_EXCLUSIVE_ZONE, (uint32_t)-1);
     REQ(pet.ls, LS_SET_KEYBOARD, 0);
     REQ(pet.ls, LS_SET_MARGIN, (uint32_t)y, 0, 0, (uint32_t)x);
-    pet.ax = pet.cx = x;
-    pet.ay = pet.cy = y;
     REQ0(pet.surf, SURFACE_COMMIT);
 }
 

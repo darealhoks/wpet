@@ -15,7 +15,6 @@ enum { FALL, WALK, STAND, SLEEP, CLIMB, DRAG, HAPPY };
 
 static int out = -1, x, y, dir = 1, vy, state = SLEEP, frame;
 static long long anim_end; // idle/sleep frames advance until then
-static int grab_x, grab_y; // pointer offset inside her while dragged
 static uint64_t ground;   // window id stood on, 0 = output bottom
 static int ground_x;      // ground window x at last sync, to carry the pet along
 static long long until;   // monotonic ms when STAND or WALK ends
@@ -109,9 +108,9 @@ static void spawn(void) {
 
 void pet_init(void) { srand((unsigned)now()); }
 
-int pet_input(int ev, int px, int py) {
+int pet_input(int ev, int dx, int dy) {
     if (out < 0) return 0;
-    if (ev == IN_GRAB) { set(DRAG); grab_x = px - x; grab_y = py - y; ground = 0; return 1; }
+    if (ev == IN_GRAB) { set(DRAG); ground = 0; return 1; }
     if (state == DRAG) {
         if (ev == IN_DROP) { // below() skips a window her feet are already past, so land on it here
             const Win *in = inside(x, y + SPR);
@@ -121,8 +120,9 @@ int pet_input(int ev, int px, int py) {
         if (ev != IN_MOVE) return 0;
         int ow, oh;
         wl_out_size(out, &ow, &oh);
-        x = px - grab_x < 0 ? 0 : px - grab_x > ow - SPR ? ow - SPR : px - grab_x;
-        y = py - grab_y < 0 ? 0 : py - grab_y > oh - SPR ? oh - SPR : py - grab_y;
+        x += dx; y += dy;
+        x = x < 0 ? 0 : x > ow - SPR ? ow - SPR : x;
+        y = y < 0 ? 0 : y > oh - SPR ? oh - SPR : y;
         return 1;
     }
     if (state == FALL || state == CLIMB) return 0;
