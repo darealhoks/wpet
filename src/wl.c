@@ -1,26 +1,22 @@
-#include "wpet.h"
-
 #include <err.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include "wpet.h"
 
 enum {
-    ID_DISPLAY = 1, ID_REGISTRY = 2,
-    DISPLAY_SYNC = 0, DISPLAY_GET_REGISTRY = 1, DISPLAY_EV_ERROR = 0,
+    ID_DISPLAY = 1, ID_REGISTRY = 2, DISPLAY_SYNC = 0, DISPLAY_GET_REGISTRY = 1, DISPLAY_EV_ERROR = 0,
     REGISTRY_BIND = 0, REGISTRY_EV_GLOBAL = 0, REGISTRY_EV_REMOVE = 1,
     COMPOSITOR_CREATE_SURFACE = 0, COMPOSITOR_CREATE_REGION = 1, REGION_DESTROY = 0,
-    SHM_CREATE_POOL = 0, POOL_CREATE_BUFFER = 0, SHM_ARGB8888 = 0,
+    SHM_CREATE_POOL = 0, POOL_CREATE_BUFFER = 0, POOL_DESTROY = 1, BUFFER_DESTROY = 0, SHM_ARGB8888 = 0,
     SURFACE_DESTROY = 0, SURFACE_ATTACH = 1, SURFACE_SET_INPUT_REGION = 5,
     SURFACE_COMMIT = 6, SURFACE_SET_BUFFER_SCALE = 8, SURFACE_DAMAGE_BUFFER = 9,
     SUBCOMP_GET_SUBSURFACE = 1, SUB_DESTROY = 0, SUB_SET_POSITION = 1, SUB_SET_DESYNC = 5,
-    OUTPUT_EV_NAME = 4,
-    LSHELL_GET_LAYER_SURFACE = 0, LAYER_TOP = 2,
-    LS_SET_SIZE = 0, LS_SET_ANCHOR = 1, LS_SET_EXCLUSIVE_ZONE = 2, LS_SET_MARGIN = 3,
-    LS_ACK_CONFIGURE = 6, LS_DESTROY = 7,
-    LS_EV_CONFIGURE = 0, LS_EV_CLOSED = 1, ANCHOR_TOP = 1, ANCHOR_LEFT = 4,
+    OUTPUT_EV_SCALE = 3, OUTPUT_EV_NAME = 4, LSHELL_GET_LAYER_SURFACE = 0, LAYER_TOP = 2,
+    LS_SET_SIZE = 0, LS_SET_ANCHOR = 1, LS_SET_EXCLUSIVE_ZONE = 2, LS_SET_MARGIN = 3, LS_ACK_CONFIGURE = 6,
+    LS_DESTROY = 7, LS_EV_CONFIGURE = 0, LS_EV_CLOSED = 1, ANCHOR_TOP = 1, ANCHOR_LEFT = 4,
     SEAT_GET_POINTER = 0, SEAT_EV_CAPS = 0, SEAT_CAP_POINTER = 1,
     PTR_EV_ENTER = 0, PTR_EV_LEAVE = 1, PTR_EV_BUTTON = 3,
     RELMGR_GET_RELATIVE_POINTER = 1, REL_EV_MOTION = 0,
@@ -29,11 +25,10 @@ enum {
 };
 
 #define MAX_OUT 8
-#define BUF_BYTES (SPR_BUF * SPR_BUF * 4)
+#define MAX_SCALE 8 // times MAXPX in sprite.c: both buffers stay under 2^31 bytes
 
-// base: 1x1 clear layer surface at the output's origin; surf: her sprite, a subsurface of it moved by
-// set_position, because a layer surface margin move makes river re-arrange the output and run a wm cycle
-// over: the pointer is on surf
+// base: clear 1x1 layer surface at the output origin. surf: her sprite, its subsurface, moved by set_position
+// as a layer surface margin move makes river re-arrange the output and cycle the wm. over: pointer on surf
 typedef struct { uint32_t base, ls, surf, sub; const Out *out; int configured, over; } Surf;
 
 static int fd, rlen, dirty;
@@ -52,14 +47,16 @@ static const struct { const char *iface; uint32_t ver, *id; } globals[] = { // e
 static Out outs[MAX_OUT];
 static long long rel_x, rel_y;      // pointer motion not yet handed on, wl_fixed
 
-static uint32_t bufs[2], clear_buf; // clear_buf: 2x2 transparent, on every base and a grabbed sprite she left
+static uint32_t bufs[3], *pix;      // bufs[2]: one clear px, on every base and on a grabbed sprite she left
 static int busy[2], inked;          // inked: a buffer was drawn since the pool last gave its pages back
-static uint32_t *pix;
+static int scale, bw, bh, bytes;    // the output scale her two buffers were made for, the size of one
 static Surf pet, grab;              // grab: where a left press landed, hers or one she was dragged off since
-static int want, shown;             // SPR_ ids
+static int col, row, redraw;        // her sheet cell; redraw: not drawn yet
 static int mx, my, moved;           // subsurface position; moved: not sent yet
 
 static uint32_t new_id(void) { return ++next_id; }
+
+static int lim(uint32_t v, int lo) { return (int32_t)v >= lo && (int32_t)v <= LIM; }
 
 void wl_flush(void) {
     union { char b[CMSG_SPACE(sizeof(int))]; struct cmsghdr h; } c = { .h = {
@@ -74,8 +71,7 @@ void wl_flush(void) {
     wfd = -1;
 }
 
-// m = { object, opcode, args... } of n words, queued until wl_flush; sfd >= 0 rides that flush
-static void req(const uint32_t *m, int n, int sfd) {
+static void req(const uint32_t *m, int n, int sfd) { // m: object, opcode, args; sfd >= 0 rides the flush
     if (wlen + n > (int)(sizeof wbuf / 4)) wl_flush();
     memcpy(wbuf + wlen, m, (size_t)n * 4);
     wbuf[wlen + 1] |= (uint32_t)n * 4 << 16;
@@ -127,24 +123,23 @@ static void pet_destroy(void) {
     dirty = 1;
 }
 
-// sends only what differs from what the compositor has
-static void pet_commit(void) {
-    int b = want == shown ? -1 : !busy[0] ? 0 : !busy[1] ? 1 : -1; // both busy: the frame waits for a release
+static void pet_commit(void) { // sends only what differs from what the compositor has
+    int b = !redraw ? -1 : !busy[0] ? 0 : !busy[1] ? 1 : -1; // both busy: the frame waits for a release
     if (moved) {
         static uint32_t flip;
         REQ(pet.sub, SUB_SET_POSITION, (uint32_t)mx, (uint32_t)my);
-        // river re-picks pointer focus only on motion or a wm cycle: under a resting pointer flip a spare margin
+        // river re-picks pointer focus only on motion or a wm cycle: under a resting pointer flip a margin
         if (pet.over && !grab.surf) REQ(pet.ls, LS_SET_MARGIN, 0, flip ^= 1, 0, 0);
         REQ(pet.base, SURFACE_COMMIT); // a subsurface position applies on its parent's commit
         moved = 0;
     }
     if (b >= 0) {
-        sprite_blit(want, pix + b * SPR_BUF * SPR_BUF, 2);
+        sprite_blit(col, row, pix + b * bw * bh, scale);
         REQ(pet.surf, SURFACE_ATTACH, bufs[b], 0, 0);
-        REQ(pet.surf, SURFACE_DAMAGE_BUFFER, 0, 0, SPR_BUF, SPR_BUF);
+        REQ(pet.surf, SURFACE_DAMAGE_BUFFER, 0, 0, bw, bh);
         REQ(pet.surf, SURFACE_COMMIT);
         busy[b] = inked = 1;
-        shown = want;
+        redraw = 0;
     }
 }
 
@@ -162,14 +157,14 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         uint32_t n = wire_str(body, len, 4, &s), ver;
         if (!n || 4 + n + 4 > len) return;
         memcpy(&ver, body + 4 + n, 4);
-        for (size_t i = 0; i < sizeof globals / sizeof *globals; i++)
+        for (int i = 0; i < LEN(globals); i++)
             if (!*globals[i].id && ver >= globals[i].ver && !strcmp(s, globals[i].iface))
                 *globals[i].id = gbind(a[0], s, globals[i].ver);
         if (!strcmp(s, "wl_output") && ver >= 4) {
             Out *o = outs;
             while (o < outs + MAX_OUT && o->id) o++;
             if (o == outs + MAX_OUT) warnx("too many outputs, ignoring one");
-            else *o = (Out){ .id = gbind(a[0], s, 4), .gname = a[0] };
+            else *o = (Out){ .id = gbind(a[0], s, 4), .gname = a[0], .scale = 1 };
         }
         for (Out *o = outs; xdgmgr && o < outs + MAX_OUT; o++) // whichever of the two globals came last
             if (o->id && !o->xid) REQ(xdgmgr, XDGMGR_GET_OUTPUT, o->xid = new_id(), o->id);
@@ -206,8 +201,7 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         if (ev == IN_DROP) ungrab();
         return;
     }
-    // deltas, not surface-local coords: those are against a position the compositor may not have applied yet
-    if (obj == relptr) {
+    if (obj == relptr) { // deltas: surface-local coords are against a position that may not be applied yet
         if (op != REL_EV_MOTION || len < 16) return;
         rel_x = rel_x % 256 + (int32_t)a[2]; // the sub-pixel remainder carries over
         rel_y = rel_y % 256 + (int32_t)a[3];
@@ -225,17 +219,19 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         REQ(pet.ls, LS_ACK_CONFIGURE, a[0]); // river re-configures every layer surface when any one changes
         if (pet.configured) return;
         pet.configured = moved = 1;
-        REQ(pet.base, SURFACE_ATTACH, clear_buf, 0, 0); // committed with her position
+        REQ(pet.base, SURFACE_ATTACH, bufs[2], 0, 0); // committed with her position
         pet_commit();
         return;
     }
     for (Out *o = outs; o < outs + MAX_OUT; o++) {
         if (obj == o->id && op == OUTPUT_EV_NAME && wire_str(body, len, 0, &s)) {
             snprintf(o->name, sizeof o->name, "%s", s);
-        } else if (obj == o->xid && op == XDGOUT_EV_POS && len >= 8) {
+        } else if (obj == o->id && op == OUTPUT_EV_SCALE && len >= 4 && a[0] >= 1 && a[0] <= MAX_SCALE) {
+            o->scale = (int)a[0];
+        } else if (obj == o->xid && op == XDGOUT_EV_POS && len >= 8 && lim(a[0], -LIM) && lim(a[1], -LIM)) {
             o->x = (int32_t)a[0];
             o->y = (int32_t)a[1];
-        } else if (obj == o->xid && op == XDGOUT_EV_SIZE && len >= 8) {
+        } else if (obj == o->xid && op == XDGOUT_EV_SIZE && len >= 8 && lim(a[0], 1) && lim(a[1], 1)) {
             o->w = (int32_t)a[0];
             o->h = (int32_t)a[1];
         } else continue;
@@ -272,29 +268,14 @@ int wl_init(void) {
     REQ(ID_DISPLAY, DISPLAY_SYNC, sync_cb = new_id());
     wl_flush();
     while (sync_cb) wl_dispatch(); // every global is announced before the callback
-    for (size_t i = 0; i < sizeof globals / sizeof *globals; i++)
+    for (int i = 0; i < LEN(globals); i++)
         if (!*globals[i].id) errx(1, "no %s v%u", globals[i].iface, globals[i].ver);
-
-    int mfd = memfd_create("wpet", MFD_CLOEXEC);
-    if (mfd < 0 || ftruncate(mfd, 2 * BUF_BYTES + 16) < 0) err(1, "memfd");
-    pix = mmap(NULL, 2 * BUF_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
-    if (pix == MAP_FAILED) err(1, "mmap");
-    uint32_t pool = new_id();
-    req((uint32_t[]){ shm, SHM_CREATE_POOL, pool, 2 * BUF_BYTES + 16 }, 4, mfd); // the fd travels out of band
-    wl_flush();
-    close(mfd);
-    for (int i = 0; i < 2; i++) {
-        bufs[i] = new_id();
-        REQ(pool, POOL_CREATE_BUFFER, bufs[i], (uint32_t)(i * BUF_BYTES), SPR_BUF, SPR_BUF,
-            SPR_BUF * 4, SHM_ARGB8888);
-    }
-    REQ(pool, POOL_CREATE_BUFFER, clear_buf = new_id(), 2 * BUF_BYTES, 2, 2, 8, SHM_ARGB8888);
     return fd;
 }
 
 void wl_rest(void) {
     if (!inked || busy[0] || busy[1]) return; // a held buffer is still the compositor's to read
-    madvise(pix, 2 * BUF_BYTES, MADV_REMOVE);
+    madvise(pix, (size_t)bytes * 2, MADV_REMOVE);
     inked = 0;
 }
 
@@ -315,27 +296,52 @@ const Out *wl_out_at(const Out *o, int *x, int *y) {
     return NULL;
 }
 
-void wl_pet_show(const Out *o, int spr, int x, int y) {
-    want = spr;
+static void shm_make(int k) { // a fresh pool for output scale k: two buffers her size, then the clear px
+    for (int i = 0; pix && i < 3; i++) REQ(bufs[i], BUFFER_DESTROY);
+    if (pix) munmap(pix, (size_t)bytes * 2);
+    scale = k;
+    bw = spr_w * k;
+    bh = spr_h * k;
+    bytes = bw * bh * 4;
+    int mfd = memfd_create("wpet", MFD_CLOEXEC);
+    if (mfd < 0 || ftruncate(mfd, bytes * 2 + 4) < 0) err(1, "memfd");
+    pix = mmap(NULL, (size_t)bytes * 2, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
+    if (pix == MAP_FAILED) err(1, "mmap");
+    uint32_t pool = new_id();
+    req((uint32_t[]){ shm, SHM_CREATE_POOL, pool, (uint32_t)bytes * 2 + 4 }, 4, mfd); // fd out of band
+    wl_flush();
+    close(mfd);
+    for (int i = 0; i < 2; i++)
+        REQ(pool, POOL_CREATE_BUFFER, bufs[i] = new_id(), (uint32_t)(i * bytes), bw, bh, bw * 4, SHM_ARGB8888);
+    REQ(pool, POOL_CREATE_BUFFER, bufs[2] = new_id(), (uint32_t)bytes * 2, 1, 1, 4, SHM_ARGB8888);
+    REQ(pool, POOL_DESTROY); // the memory lives until its buffers go
+    busy[0] = busy[1] = inked = 0;
+}
+
+void wl_pet_show(const Out *o, int c, int r, int x, int y) {
+    redraw |= c != col || r != row;
+    col = c;
+    row = r;
     moved |= x != mx || y != my;
     mx = x;
     my = y;
-    if (pet.out == o) {
+    if (pet.out == o && scale == o->scale) {
         if (pet.configured) pet_commit();
         return;
     }
     if (grab.surf && grab.surf == pet.surf) { // crossing mid-drag: it keeps the grab, she gets a new one
-        REQ(pet.surf, SURFACE_ATTACH, clear_buf, 0, 0);
-        REQ(pet.surf, SURFACE_DAMAGE_BUFFER, 0, 0, SPR_BUF, SPR_BUF);
+        REQ(pet.surf, SURFACE_SET_BUFFER_SCALE, 1); // the clear px is a whole buffer only at scale 1
+        REQ(pet.surf, SURFACE_ATTACH, bufs[2], 0, 0);
+        REQ(pet.surf, SURFACE_DAMAGE_BUFFER, 0, 0, 1, 1);
         REQ(pet.surf, SURFACE_COMMIT);
     } else {
         drop(&pet);
         busy[0] = busy[1] = 0;   // surface gone, the compositor drops its hold on them
     }
+    if (scale != o->scale) shm_make(o->scale);
     pet = (Surf){ .out = o };
-    shown = -1;
+    redraw = 1;
     REQ(compositor, COMPOSITOR_CREATE_SURFACE, pet.base = new_id());
-    REQ(pet.base, SURFACE_SET_BUFFER_SCALE, 2);
     uint32_t rg = new_id();
     REQ(compositor, COMPOSITOR_CREATE_REGION, rg);
     REQ(pet.base, SURFACE_SET_INPUT_REGION, rg); // empty: the base pixel must not eat clicks in the corner
@@ -348,7 +354,7 @@ void wl_pet_show(const Out *o, int spr, int x, int y) {
     REQ(pet.ls, LS_SET_ANCHOR, ANCHOR_TOP | ANCHOR_LEFT);
     REQ(pet.ls, LS_SET_EXCLUSIVE_ZONE, (uint32_t)-1);
     REQ(compositor, COMPOSITOR_CREATE_SURFACE, pet.surf = new_id());
-    REQ(pet.surf, SURFACE_SET_BUFFER_SCALE, 2);
+    REQ(pet.surf, SURFACE_SET_BUFFER_SCALE, o->scale);
     REQ(subcomp, SUBCOMP_GET_SUBSURFACE, pet.sub = new_id(), pet.surf, pet.base);
     REQ(pet.sub, SUB_SET_DESYNC); // her frames commit without the base
     REQ(pet.base, SURFACE_COMMIT);

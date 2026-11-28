@@ -6,7 +6,6 @@
 #include "wpet.h"
 
 #define MAXWIN 128
-#define LIM (1 << 16) // geometry past this is refused: pet.c adds rects without overflow checks
 #define SOCK "%s/kwm-%s.sock"
 
 Win wm_wins[MAXWIN];
@@ -20,15 +19,13 @@ static int alive; // this connection has sent something
 
 int wm_connect(void) { return fd = dial(SOCK); }
 
-static Win *find(uint64_t id) {
-    for (Win *w = wm_wins; w < wm_wins + wm_nwin; w++) if (w->id == id) return w;
+Win *wm_find(uint64_t id) {
+    for (Win *w = wm_wins; w < wm_wins + wm_nwin; w++)
+        if (w->id == id) return w;
     return NULL;
 }
 
-const Win *wm_find(uint64_t id) { return find(id); }
-
-// 1 if the line changed wins or focus; tags and title lines are wisp's
-static int parse(const char *l) {
+static int parse(const char *l) { // 1 if the line changed wins or focus; tags and title lines are wisp's
     char name[32], more[2];
     unsigned long long id;
     Win w = { 0 }, *d;
@@ -38,13 +35,13 @@ static int parse(const char *l) {
         if (!id || w.w <= 0 || w.h <= 0 || w.w > LIM || w.h > LIM) return 0;
         if (w.x < -LIM || w.x > LIM || w.y < -LIM || w.y > LIM) return 0;
         w.id = id;
-        if (!(d = find(id))) {
+        if (!(d = wm_find(id))) {
             if (wm_nwin == MAXWIN) return 0; // ponytail: windows past 128 are invisible to the pet
             d = &wm_wins[wm_nwin++];
         }
         *d = w;
     } else if (sscanf(l, "unwin %llx", &id) == 1) {
-        if ((d = find(id))) *d = wm_wins[--wm_nwin];
+        if ((d = wm_find(id))) *d = wm_wins[--wm_nwin];
     } else if (sscanf(l, "gone %31s", name) == 1) {
         for (int i = wm_nwin - 1; i >= 0; i--)
             if (!strcmp(wm_wins[i].out, name)) wm_wins[i] = wm_wins[--wm_nwin];

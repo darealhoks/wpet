@@ -1,0 +1,19 @@
+#!/bin/sh
+# png2xpm sheet.png name > pets/name.xpm
+# needs imagemagick; 57 colours at most; alpha under half becomes None, the rest opaque
+magick "$1" -alpha on -depth 8 txt:- | awk -v name="$2" '
+NR == 1 { split($5, d, ","); w = d[1]; next }
+{
+    c = substr($0, index($0, "#"), 9)
+    c = substr(c, 8) < "80" ? "None" : tolower(substr(c, 1, 7))
+    if (!(c in key)) { key[c] = sprintf("%c", 35 + n); pal[n++] = c }   # keys # to [: no quote, no backslash
+    y = int((NR - 2) / w)
+    row[y] = row[y] key[c]
+}
+END {
+    if (n > 57) { print "png2xpm: " n " colours, 57 at most" > "/dev/stderr"; exit 1 }
+    printf "/* XPM */\nstatic const char *const %s[] = {\n\"%d %d %d 1\",\n", name, w, y + 1, n
+    for (i = 0; i < n; i++) printf "\"%s c %s\",\n", key[pal[i]], pal[i]
+    for (i = 0; i <= y; i++) printf "\"%s\"%s\n", row[i], i < y ? "," : ""
+    print "};"
+}'
