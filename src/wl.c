@@ -18,7 +18,7 @@ enum {
     REGISTRY_BIND = 0, REGISTRY_EV_GLOBAL = 0, REGISTRY_EV_REMOVE = 1,
     COMPOSITOR_CREATE_SURFACE = 0,
     SHM_CREATE_POOL = 0, POOL_CREATE_BUFFER = 0, SHM_ARGB8888 = 0,
-    SURFACE_DESTROY = 0, SURFACE_ATTACH = 1,
+    SURFACE_DESTROY = 0, SURFACE_ATTACH = 1, SURFACE_FRAME = 3,
     SURFACE_COMMIT = 6, SURFACE_SET_BUFFER_SCALE = 8, SURFACE_DAMAGE_BUFFER = 9,
     OUTPUT_EV_GEOMETRY = 0, OUTPUT_EV_MODE = 1, OUTPUT_EV_SCALE = 3, OUTPUT_EV_NAME = 4,
     LSHELL_GET_LAYER_SURFACE = 0, LAYER_TOP = 2,
@@ -52,7 +52,9 @@ static struct {
     uint32_t surf, ls;
     int out, configured;
     const uint32_t *shown, *want;
-    int x, y;
+    int x, y;                // wanted margin
+    int cx, cy, ax, ay;      // committed margin, margin the compositor has applied
+    uint32_t frame;          // callback pending: one commit in flight while under the pointer
 } pet = { .out = -1 };
 
 static _Noreturn void die(const char *fmt, ...) {
@@ -155,10 +157,17 @@ static void pet_destroy(void) {
     pet.out = -1;
     pet.configured = 0;
     pet.shown = NULL;
+    pet.frame = 0;
     busy[0] = busy[1] = 0;   // surface gone, the compositor drops its hold on them
 }
 
 static void pet_commit(void) {
+    if (pet.frame) return; // the done handler commits whatever is wanted by then
+    pet.cx = pet.x;
+    pet.cy = pet.y;
+    // only under the pointer: an off-screen surface (spawn at y<0) never gets a done
+    if (ptr_on) REQ(pet.surf, SURFACE_FRAME, pet.frame = new_id());
+    else { pet.ax = pet.cx; pet.ay = pet.cy; }
     REQ(pet.ls, LS_SET_MARGIN, (uint32_t)pet.y, 0, 0, (uint32_t)pet.x);
     if (pet.want != pet.shown) {
         int b = !busy[0] ? 0 : !busy[1] ? 1 : -1;
@@ -212,6 +221,13 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         return;
     }
     if (obj == sync_cb) { sync_cb = 0; sync_done = 1; return; }
+    if (pet.frame && obj == pet.frame) {
+        pet.frame = 0;
+        pet.ax = pet.cx;
+        pet.ay = pet.cy;
+        if (pet.want != pet.shown || pet.x != pet.cx || pet.y != pet.cy) pet_commit();
+        return;
+    }
     if (seat && obj == seat) {
         if (op == SEAT_EV_CAPS && len >= 4 && a[0] & SEAT_CAP_POINTER && !pointer) {
             pointer = new_id();
@@ -234,7 +250,7 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
             ev = a[2] == BTN_LEFT ? (a[3] ? IN_GRAB : IN_DROP)
                : !a[3] ? -1 : a[2] == BTN_RIGHT ? IN_PET : a[2] == BTN_MIDDLE ? IN_NAP : -1;
         }
-        if (ev >= 0) ptr_dirty |= pet_input(ev, pet.x + ptr_x, pet.y + ptr_y);
+        if (ev >= 0) ptr_dirty |= pet_input(ev, pet.ax + ptr_x, pet.ay + ptr_y); // local coords are against the applied margin
         return;
     }
     if (obj == bufs[0] || obj == bufs[1]) {
@@ -414,6 +430,8 @@ void wl_pet_show(int o, const uint32_t *argb, int x, int y) {
     REQ(pet.ls, LS_SET_EXCLUSIVE_ZONE, (uint32_t)-1);
     REQ(pet.ls, LS_SET_KEYBOARD, 0);
     REQ(pet.ls, LS_SET_MARGIN, (uint32_t)y, 0, 0, (uint32_t)x);
+    pet.ax = pet.cx = x;
+    pet.ay = pet.cy = y;
     REQ0(pet.surf, SURFACE_COMMIT);
 }
 
