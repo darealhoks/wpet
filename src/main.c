@@ -3,9 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/socket.h>
-#include <sys/timerfd.h>
 #include <sys/un.h>
-#include <unistd.h>
 #include "wpet.h"
 
 int dial(const char *fmt) {
@@ -18,30 +16,19 @@ int dial(const char *fmt) {
     return s;
 }
 
-static void arm(int tfd, long ms) {
-    struct itimerspec it = { .it_value = { ms / 1000, ms % 1000 * 1000000 } };
-    it.it_interval = it.it_value; // 0 disarms both
-    if (timerfd_settime(tfd, 0, &it, NULL) < 0) err(1, "timerfd");
-}
-
 int main(void) {
-    sprite_load();
-    struct pollfd p[3] = {
+    sprite_check();
+    struct pollfd p[2] = {
         { .fd = wl_init(), .events = POLLIN },
-        { .fd = kwm_connect(), .events = POLLIN },
-        { .fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK), .events = POLLIN },
+        { .fd = wm_connect(), .events = POLLIN },
     };
-    if (p[2].fd < 0) err(1, "timerfd");
-    long cur = -1;
     for (;;) {
-        if (poll(p, 3, -1) < 0) continue;
-        long ms = -1;
-        if (p[0].revents && wl_dispatch()) ms = pet_changed();
-        if (p[1].revents) { kwm_read(); ms = pet_changed(); } // focus lines matter before any window exists
-        if (p[2].revents) {
-            uint64_t n;
-            if (read(p[2].fd, &n, sizeof n) == sizeof n) ms = pet_tick();
-        }
-        if (ms >= 0 && ms != cur) arm(p[2].fd, cur = ms);
+        int wait = pet_tick(), changed = 0; // by the clock, not poll's return: a busy socket can't starve her
+        wl_flush();
+        if (wait < 0 || wait > 1000) wl_rest(); // 1000: longer than any frame step in pet.c
+        if (poll(p, 2, wait) < 0) continue;
+        if (p[0].revents) changed |= wl_dispatch();
+        if (p[1].revents) changed |= wm_read();
+        if (changed) pet_changed();
     }
 }
