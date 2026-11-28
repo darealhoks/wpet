@@ -3,33 +3,32 @@
 #include <string.h>
 #include "wpet.h"
 
-#define xpm_0 neko_idle
 #include "../assets/neko/idle/0.xpm"
-#undef xpm_0
-#define xpm_0 neko_sleep
+#include "../assets/neko/idle/1.xpm"
+#include "../assets/neko/idle/2.xpm"
+#include "../assets/neko/idle/3.xpm"
+#include "../assets/neko/idle/4.xpm"
+#include "../assets/neko/idle/5.xpm"
 #include "../assets/neko/sleeping/0.xpm"
-#undef xpm_0
-#define xpm_0 neko_e0
-#define xpm_1 neko_e1
+#include "../assets/neko/sleeping/1.xpm"
+#include "../assets/neko/sleeping/2.xpm"
+#include "../assets/neko/sleeping/3.xpm"
+#include "../assets/neko/sleeping/4.xpm"
+#include "../assets/neko/sleeping/5.xpm"
 #include "../assets/neko/walk_east/0.xpm"
 #include "../assets/neko/walk_east/1.xpm"
-#undef xpm_0
-#undef xpm_1
-#define xpm_0 neko_w0
-#define xpm_1 neko_w1
 #include "../assets/neko/walk_west/0.xpm"
 #include "../assets/neko/walk_west/1.xpm"
-#undef xpm_0
-#undef xpm_1
-#define xpm_0 neko_s0
-#define xpm_1 neko_s1
 #include "../assets/neko/walk_south/0.xpm"
 #include "../assets/neko/walk_south/1.xpm"
-#undef xpm_0
-#undef xpm_1
+#include "../assets/neko/walk_north/0.xpm"
+#include "../assets/neko/walk_north/1.xpm"
 
-static const char *const *src[SPR_N] = {
-    neko_idle, neko_sleep, neko_e0, neko_e1, neko_w0, neko_w1, neko_s0, neko_s1,
+static const char *const *src[SPR_N] = { // order matches the SPR_ enum in wpet.h
+    neko_idle_0, neko_idle_1, neko_idle_2, neko_idle_3, neko_idle_4, neko_idle_5,
+    neko_sleeping_0, neko_sleeping_1, neko_sleeping_2, neko_sleeping_3, neko_sleeping_4, neko_sleeping_5,
+    neko_walk_east_0, neko_walk_east_1, neko_walk_west_0, neko_walk_west_1,
+    neko_walk_south_0, neko_walk_south_1, neko_walk_north_0, neko_walk_north_1,
 };
 static uint32_t px[SPR_N][SPR_BUF * SPR_BUF];
 

@@ -16,7 +16,8 @@ void wl_pet_show(int o, const uint32_t *argb, int x, int y); // argb: SPR_BUF^2 
 void wl_pet_hide(void);
 
 // sprite.c
-enum { SPR_IDLE, SPR_SLEEP, SPR_EAST0, SPR_EAST1, SPR_WEST0, SPR_WEST1, SPR_FALL0, SPR_FALL1, SPR_N };
+enum { SPR_IDLE, SPR_SLEEP = SPR_IDLE + 6, SPR_EAST0 = SPR_SLEEP + 6, SPR_EAST1, SPR_WEST0, SPR_WEST1,
+       SPR_FALL0, SPR_FALL1, SPR_NORTH0, SPR_NORTH1, SPR_N }; // idle and sleep have 6 frames each
 void sprite_load(void);
 const uint32_t *sprite(int id);
 
