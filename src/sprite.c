@@ -1,0 +1,73 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "wpet.h"
+
+#define xpm_0 neko_idle
+#include "../assets/neko/idle/0.xpm"
+#undef xpm_0
+#define xpm_0 neko_sleep
+#include "../assets/neko/sleeping/0.xpm"
+#undef xpm_0
+#define xpm_0 neko_e0
+#define xpm_1 neko_e1
+#include "../assets/neko/walk_east/0.xpm"
+#include "../assets/neko/walk_east/1.xpm"
+#undef xpm_0
+#undef xpm_1
+#define xpm_0 neko_w0
+#define xpm_1 neko_w1
+#include "../assets/neko/walk_west/0.xpm"
+#include "../assets/neko/walk_west/1.xpm"
+#undef xpm_0
+#undef xpm_1
+#define xpm_0 neko_s0
+#define xpm_1 neko_s1
+#include "../assets/neko/walk_south/0.xpm"
+#include "../assets/neko/walk_south/1.xpm"
+#undef xpm_0
+#undef xpm_1
+
+static const char *const *src[SPR_N] = {
+    neko_idle, neko_sleep, neko_e0, neko_e1, neko_w0, neko_w1, neko_s0, neko_s1,
+};
+static uint32_t px[SPR_N][SPR_BUF * SPR_BUF];
+
+static void die(int id, const char *why) {
+    fprintf(stderr, "wpet: sprite %d: %s\n", id, why);
+    exit(1);
+}
+
+static void load(int id) {
+    const char *const *x = src[id];
+    int w, h, nc, cpp;
+    if (sscanf(x[0], "%d %d %d %d", &w, &h, &nc, &cpp) != 4) die(id, "bad header");
+    if (w != SPR || h != SPR || cpp != 1 || nc < 1 || nc > 16) die(id, "want 32x32, 1 char/px, <=16 colors");
+    char key[16];
+    uint32_t col[16];
+    for (int i = 0; i < nc; i++) {
+        const char *l = x[1 + i], *c = strstr(l + 1, " c ");
+        if (!c) die(id, "bad color line");
+        key[i] = l[0];
+        c += 3;
+        if (*c == '#') col[i] = 0xff000000u | (uint32_t)strtoul(c + 1, NULL, 16);
+        else col[i] = 0; // None
+    }
+    for (int y = 0; y < SPR; y++) {
+        const char *row = x[1 + nc + y];
+        if (strlen(row) < SPR) die(id, "short row");
+        for (int xx = 0; xx < SPR; xx++) {
+            int i = 0;
+            while (i < nc && key[i] != row[xx]) i++;
+            if (i == nc) die(id, "unknown color key");
+            uint32_t *d = &px[id][(2 * y) * SPR_BUF + 2 * xx];
+            d[0] = d[1] = d[SPR_BUF] = d[SPR_BUF + 1] = col[i];
+        }
+    }
+}
+
+void sprite_load(void) {
+    for (int i = 0; i < SPR_N; i++) load(i);
+}
+
+const uint32_t *sprite(int id) { return px[id]; }
