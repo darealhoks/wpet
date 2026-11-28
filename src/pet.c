@@ -16,7 +16,7 @@ enum { FALL, WALK, STAND, SLEEP, CLIMB, DRAG, HAPPY };
 static int out = -1, x, y, dir = 1, vy, state = SLEEP, frame;
 static long long anim_end; // idle/sleep frames advance until then
 static uint64_t ground;   // window id stood on, 0 = output bottom
-static int ground_x;      // ground window x at last sync, to carry the pet along
+static int ground_x, ground_w; // ground window at last sync, to carry the pet along
 static long long until;   // monotonic ms when STAND or WALK ends
 
 static long long now(void) {
@@ -50,6 +50,7 @@ static void stand_on(const Win *w) {
     wl_out_size(out, &ow, &oh);
     ground = w ? w->id : 0;
     ground_x = w ? w->x : 0;
+    ground_w = w ? w->w : 0;
     y = (w ? w->y : oh) - SPR;
     if (w && x + SPR / 2 < w->x) x = w->x - SPR / 2; // keep the centre over it so walk() can step
     if (w && x + SPR / 2 >= w->x + w->w) x = w->x + w->w - SPR / 2 - 1;
@@ -98,24 +99,26 @@ static void spawn(void) {
 
 void pet_init(void) { srand((unsigned)now()); }
 
+// clamp her inside the output, m px of her allowed past each edge
+static void keep(int m) {
+    int ow, oh;
+    wl_out_size(out, &ow, &oh);
+    x = x < -m ? -m : x > ow - SPR + m ? ow - SPR + m : x;
+    y = y < -m ? -m : y > oh - SPR + m ? oh - SPR + m : y;
+}
+
 int pet_input(int ev, int dx, int dy) {
     if (out < 0) return 0;
     if (ev == IN_GRAB) { set(DRAG); ground = 0; return 1; }
     if (state == DRAG) {
-        if (ev == IN_DROP) { set(FALL); return 1; } // through the body she's over, onto the next top below
+        if (ev == IN_DROP) { keep(0); set(FALL); return 1; } // through the body she's over, onto the next top below
         if (ev != IN_MOVE) return 0;
         int ow, oh;
         wl_out_size(out, &ow, &oh);
         x += dx; y += dy;
         int cx = x + SPR / 2, cy = y + SPR / 2, o = cx < 0 || cx >= ow || cy < 0 || cy >= oh ? wl_out_at(out, &cx, &cy) : -1;
-        if (o >= 0) { // crossing drops her: her surface is rebuilt on the other output, the grab ends with it
-            out = o;
-            wl_out_size(out, &ow, &oh);
-            x = cx - SPR / 2; y = cy - SPR / 2;
-            set(FALL);
-        }
-        x = x < 0 ? 0 : x > ow - SPR ? ow - SPR : x;
-        y = y < 0 ? 0 : y > oh - SPR ? oh - SPR : y;
+        if (o >= 0) { out = o; x = cx - SPR / 2; y = cy - SPR / 2; }
+        else keep(SPR / 2); // centre stays on an output, so the next push past the edge crosses
         return 1;
     }
     if (state == FALL || state == CLIMB) return 0;
@@ -132,7 +135,7 @@ long pet_changed(void) {
         int o = g ? wl_out_find(g->out) : -1;
         if (o >= 0) { out = o; w = g; } // her window moved to another output, she rides along
         if (ground && !w) set(FALL);
-        else if (w) { x += w->x - ground_x; stand_on(w); }
+        else if (w) { x = w->x + (x + SPR / 2 - ground_x) * w->w / ground_w - SPR / 2; stand_on(w); } // same spot along a resized top
     }
     draw();
     return next();

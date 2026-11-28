@@ -42,11 +42,11 @@ static uint32_t next_id = ID_REGISTRY;
 static uint32_t rbuf[2048];
 static int rlen;
 static uint32_t compositor, shm, lshell, sync_cb, seat, pointer, relmgr, relptr, xdgmgr;
-static int ptr_on, ptr_dirty, rel_x, rel_y; // rel_x/y: sub-pixel motion remainder, wl_fixed
+static int ptr_on, held, ptr_dirty, rel_x, rel_y; // rel_x/y: sub-pixel motion remainder, wl_fixed
 static int sync_done;
 static Out outs[MAX_OUT];
 
-static uint32_t bufs[2];
+static uint32_t bufs[2], clear_buf; // clear_buf: 2x2 transparent, worn by hold_surf
 static int busy[2];
 static uint32_t *pix;
 
@@ -56,6 +56,7 @@ static struct {
     const uint32_t *shown, *want;
     int x, y;                // margin
 } pet = { .out = -1 };
+static uint32_t hold_surf, hold_ls; // surface a drag began on: keeps the grab while she is shown on another output
 
 static _Noreturn void die(const char *fmt, ...) {
     va_list ap;
@@ -154,9 +155,13 @@ static void xdg_bind(void) {
         if (outs[i].id && !outs[i].xid) REQ(xdgmgr, XDGMGR_GET_OUTPUT, outs[i].xid = new_id(), outs[i].id);
 }
 
-static void pet_destroy(void) {
-    if (ptr_on) pet_input(IN_DROP, 0, 0); // the release would go to a dead surface
-    ptr_on = 0;
+static void hold_drop(void) {
+    if (hold_ls) REQ0(hold_ls, LS_DESTROY);
+    if (hold_surf) REQ0(hold_surf, SURFACE_DESTROY);
+    hold_ls = hold_surf = 0;
+}
+
+static void surf_drop(void) {
     if (pet.ls) REQ0(pet.ls, LS_DESTROY);
     if (pet.surf) REQ0(pet.surf, SURFACE_DESTROY);
     pet.ls = pet.surf = 0;
@@ -164,6 +169,13 @@ static void pet_destroy(void) {
     pet.configured = 0;
     pet.shown = NULL;
     busy[0] = busy[1] = 0;   // surface gone, the compositor drops its hold on them
+}
+
+static void pet_destroy(void) {
+    if (ptr_on) pet_input(IN_DROP, 0, 0); // the release would go to a dead surface
+    ptr_on = held = 0;
+    hold_drop();
+    surf_drop();
 }
 
 static void pet_commit(void) {
@@ -237,13 +249,14 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
     if (pointer && obj == pointer) {
         // a held button keeps focus here (implicit grab), so relative motion and the release still arrive
         if (op == PTR_EV_ENTER) ptr_on = len >= 16 && pet.surf && a[1] == pet.surf;
-        else if (op == PTR_EV_LEAVE) { if (ptr_on) ptr_dirty |= pet_input(IN_DROP, 0, 0); ptr_on = 0; }
+        else if (op == PTR_EV_LEAVE) { if (ptr_on) ptr_dirty |= pet_input(IN_DROP, 0, 0); ptr_on = held = 0; hold_drop(); }
         if (!ptr_on) return;
         if (op != PTR_EV_BUTTON || len < 16) return;
         int ev = a[2] == BTN_LEFT ? (a[3] ? IN_GRAB : IN_DROP)
                : !a[3] ? -1 : a[2] == BTN_RIGHT ? IN_PET : a[2] == BTN_MIDDLE ? IN_NAP : -1;
-        if (ev == IN_GRAB) rel_x = rel_y = 0;
+        if (ev == IN_GRAB) { rel_x = rel_y = 0; held = 1; }
         if (ev >= 0) ptr_dirty |= pet_input(ev, 0, 0);
+        if (ev == IN_DROP) { held = 0; if (hold_surf) { hold_drop(); ptr_on = 0; } } // focus was the holder
         return;
     }
     // deltas, not surface-local coords: those are against a margin the compositor may not have applied yet
@@ -262,6 +275,7 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         if (pet.surf && pet.configured && pet.want != pet.shown) pet_commit(); // a frame skipped while both were busy
         return;
     }
+    if (hold_ls && obj == hold_ls) { if (op == LS_EV_CLOSED) pet_destroy(); return; }
     if (pet.ls && obj == pet.ls) {
         if (op == LS_EV_CLOSED) { pet_destroy(); return; }
         if (op != LS_EV_CONFIGURE || len < 12) return;
@@ -378,17 +392,18 @@ int wl_init(void) {
     }
 
     int mfd = memfd_create("wpet", MFD_CLOEXEC);
-    if (mfd < 0 || ftruncate(mfd, 2 * BUF_BYTES) < 0) die("memfd: %s", strerror(errno));
+    if (mfd < 0 || ftruncate(mfd, 2 * BUF_BYTES + 16) < 0) die("memfd: %s", strerror(errno));
     pix = mmap(NULL, 2 * BUF_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
     if (pix == MAP_FAILED) die("mmap: %s", strerror(errno));
     uint32_t pool = new_id();
-    req(shm, SHM_CREATE_POOL, (uint32_t[]){ pool, 2 * BUF_BYTES }, 2, mfd);   // fd arg travels out of band
+    req(shm, SHM_CREATE_POOL, (uint32_t[]){ pool, 2 * BUF_BYTES + 16 }, 2, mfd);   // fd arg travels out of band
     close(mfd);
     for (int i = 0; i < 2; i++) {
         bufs[i] = new_id();
         REQ(pool, POOL_CREATE_BUFFER, bufs[i], (uint32_t)(i * BUF_BYTES), SPR_BUF, SPR_BUF,
             SPR_BUF * 4, SHM_ARGB8888);
     }
+    REQ(pool, POOL_CREATE_BUFFER, clear_buf = new_id(), 2 * BUF_BYTES, 2, 2, 8, SHM_ARGB8888);
     return fd;
 }
 
@@ -440,7 +455,17 @@ void wl_pet_show(int o, const uint32_t *argb, int x, int y) {
         if (pet.configured) pet_commit();
         return;
     }
-    pet_destroy();
+    if (held && !hold_surf) { // crossing mid-drag: the grab stays with this surface, she moves to a new one
+        hold_surf = pet.surf;
+        hold_ls = pet.ls;
+        REQ(hold_surf, SURFACE_ATTACH, clear_buf, 0, 0);
+        REQ(hold_surf, SURFACE_DAMAGE_BUFFER, 0, 0, SPR_BUF, SPR_BUF);
+        REQ0(hold_surf, SURFACE_COMMIT);
+        pet.ls = pet.surf = 0;
+        pet.configured = 0;
+        pet.shown = NULL;
+    } else if (held) surf_drop();
+    else pet_destroy();
     pet.out = o;
     pet.surf = new_id();
     REQ(compositor, COMPOSITOR_CREATE_SURFACE, pet.surf);
