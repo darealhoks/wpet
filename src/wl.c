@@ -16,16 +16,18 @@ enum {
     ID_DISPLAY = 1, ID_REGISTRY = 2,
     DISPLAY_SYNC = 0, DISPLAY_GET_REGISTRY = 1, DISPLAY_EV_ERROR = 0,
     REGISTRY_BIND = 0, REGISTRY_EV_GLOBAL = 0, REGISTRY_EV_REMOVE = 1,
-    COMPOSITOR_CREATE_SURFACE = 0, COMPOSITOR_CREATE_REGION = 1,
-    REGION_DESTROY = 0,
+    COMPOSITOR_CREATE_SURFACE = 0,
     SHM_CREATE_POOL = 0, POOL_CREATE_BUFFER = 0, SHM_ARGB8888 = 0,
-    SURFACE_DESTROY = 0, SURFACE_ATTACH = 1, SURFACE_SET_INPUT_REGION = 5,
+    SURFACE_DESTROY = 0, SURFACE_ATTACH = 1,
     SURFACE_COMMIT = 6, SURFACE_SET_BUFFER_SCALE = 8, SURFACE_DAMAGE_BUFFER = 9,
     OUTPUT_EV_GEOMETRY = 0, OUTPUT_EV_MODE = 1, OUTPUT_EV_SCALE = 3, OUTPUT_EV_NAME = 4,
     LSHELL_GET_LAYER_SURFACE = 0, LAYER_TOP = 2,
     LS_SET_SIZE = 0, LS_SET_ANCHOR = 1, LS_SET_EXCLUSIVE_ZONE = 2, LS_SET_MARGIN = 3,
     LS_SET_KEYBOARD = 4, LS_ACK_CONFIGURE = 6, LS_DESTROY = 7,
     LS_EV_CONFIGURE = 0, LS_EV_CLOSED = 1, ANCHOR_TOP = 1, ANCHOR_LEFT = 4,
+    SEAT_GET_POINTER = 0, SEAT_EV_CAPS = 0, SEAT_CAP_POINTER = 1,
+    PTR_EV_ENTER = 0, PTR_EV_LEAVE = 1, PTR_EV_MOTION = 2, PTR_EV_BUTTON = 3,
+    BTN_LEFT = 0x110, BTN_RIGHT = 0x111, BTN_MIDDLE = 0x112,
 };
 
 #define MAX_OUT 8
@@ -37,7 +39,8 @@ static int fd = -1;
 static uint32_t next_id = ID_REGISTRY;
 static uint32_t rbuf[2048];
 static int rlen;
-static uint32_t compositor, shm, lshell, sync_cb;
+static uint32_t compositor, shm, lshell, sync_cb, seat, pointer;
+static int ptr_on, ptr_x, ptr_y, ptr_dirty; // ptr_x/y surface-local logical px
 static int sync_done;
 static Out outs[MAX_OUT];
 
@@ -144,6 +147,8 @@ static int out_by_id(uint32_t id) {
 }
 
 static void pet_destroy(void) {
+    if (ptr_on) pet_input(IN_DROP, 0, 0); // the release would go to a dead surface
+    ptr_on = 0;
     if (pet.ls) REQ0(pet.ls, LS_DESTROY);
     if (pet.surf) REQ0(pet.surf, SURFACE_DESTROY);
     pet.ls = pet.surf = 0;
@@ -169,8 +174,8 @@ static void pet_commit(void) {
 }
 
 static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len) {
-    uint32_t a[3] = { 0 };
-    memcpy(a, body, len < 12 ? len : 12);
+    uint32_t a[4] = { 0 };
+    memcpy(a, body, len < 16 ? len : 16);
     if (obj == ID_DISPLAY) {
         if (op != DISPLAY_EV_ERROR) return;   // delete_id: ids are never reused
         const char *s = "?";
@@ -188,6 +193,8 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
             shm = gbind(a[0], iface, 1);
         else if (!lshell && !strcmp(iface, "zwlr_layer_shell_v1"))
             lshell = gbind(a[0], iface, 1);
+        else if (!seat && !strcmp(iface, "wl_seat"))
+            seat = gbind(a[0], iface, 1); // v1: no frame/axis_source events to skip
         else if (!strcmp(iface, "wl_output") && ver >= 4) {
             int i = 0;
             for (; i < MAX_OUT && outs[i].id; i++) {}
@@ -205,6 +212,31 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         return;
     }
     if (obj == sync_cb) { sync_cb = 0; sync_done = 1; return; }
+    if (seat && obj == seat) {
+        if (op == SEAT_EV_CAPS && len >= 4 && a[0] & SEAT_CAP_POINTER && !pointer) {
+            pointer = new_id();
+            REQ(seat, SEAT_GET_POINTER, pointer);
+        }
+        return;
+    }
+    if (pointer && obj == pointer) {
+        // during a held button the compositor keeps sending motion to this surface (implicit grab)
+        if (op == PTR_EV_ENTER) ptr_on = len >= 16 && pet.surf && a[1] == pet.surf;
+        else if (op == PTR_EV_LEAVE) { if (ptr_on) ptr_dirty |= pet_input(IN_DROP, 0, 0); ptr_on = 0; }
+        if (!ptr_on) return;
+        int ev = -1;
+        if ((op == PTR_EV_ENTER && len >= 16) || (op == PTR_EV_MOTION && len >= 12)) {
+            int k = op == PTR_EV_ENTER ? 2 : 1;
+            ptr_x = (int32_t)a[k] / 256;
+            ptr_y = (int32_t)a[k + 1] / 256;
+            ev = IN_MOVE;
+        } else if (op == PTR_EV_BUTTON && len >= 16) {
+            ev = a[2] == BTN_LEFT ? (a[3] ? IN_GRAB : IN_DROP)
+               : !a[3] ? -1 : a[2] == BTN_RIGHT ? IN_PET : a[2] == BTN_MIDDLE ? IN_NAP : -1;
+        }
+        if (ev >= 0) ptr_dirty |= pet_input(ev, pet.x + ptr_x, pet.y + ptr_y);
+        return;
+    }
     if (obj == bufs[0] || obj == bufs[1]) {
         busy[obj == bufs[1]] = 0;
         if (pet.surf && pet.configured && pet.want != pet.shown) pet_commit(); // a frame skipped while both were busy
@@ -274,10 +306,12 @@ static void parse(void) {
     rlen -= pos;
 }
 
-void wl_dispatch(void) {
+int wl_dispatch(void) {
     int r;
+    ptr_dirty = 0;
     while ((r = recv_some()) > 0) parse();
     if (r < 0) die("wayland connection lost");
+    return ptr_dirty;
 }
 
 void wl_flush(void) {}   // requests are written synchronously by send_msg
@@ -371,10 +405,6 @@ void wl_pet_show(int o, const uint32_t *argb, int x, int y) {
     pet.out = o;
     pet.surf = new_id();
     REQ(compositor, COMPOSITOR_CREATE_SURFACE, pet.surf);
-    uint32_t region = new_id();
-    REQ(compositor, COMPOSITOR_CREATE_REGION, region);
-    REQ(pet.surf, SURFACE_SET_INPUT_REGION, region);
-    REQ0(region, REGION_DESTROY);
     REQ(pet.surf, SURFACE_SET_BUFFER_SCALE, 2);
     pet.ls = new_id();
     uint32_t pre[] = { pet.ls, pet.surf, outs[o].id, LAYER_TOP };

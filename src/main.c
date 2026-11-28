@@ -27,10 +27,10 @@ int main(void) {
         if (poll(p, 3, -1) < 0) continue;
         long ms = -1;
         if (p[0].revents) {
-            wl_dispatch();
-            if (wl_out_count() != nout) { nout = wl_out_count(); ms = pet_windows_changed(); }
+            int in = wl_dispatch();
+            if (wl_out_count() != nout || in) { nout = wl_out_count(); ms = pet_changed(); }
         }
-        if (p[1].revents) { kwm_read(); ms = pet_windows_changed(); } // focus lines matter before any window exists
+        if (p[1].revents) { kwm_read(); ms = pet_changed(); } // focus lines matter before any window exists
         if (p[2].revents) {
             uint64_t n;
             if (read(p[2].fd, &n, sizeof n) == sizeof n) ms = pet_tick();

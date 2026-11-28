@@ -10,7 +10,7 @@ wpet: $(SRC) $(wildcard src/*.h)
 check:
 	$(Q)$(MAKE) -s wpet CFLAGS="$(CFLAGS) -Werror -g" >/dev/null && strip -o /tmp/wpet.$$$$ wpet \
 	 && s=$$(stat -c %s /tmp/wpet.$$$$) && rm /tmp/wpet.$$$$ \
-	 && [ $$s -le 65536 ] && echo "check ok ($$s B stripped)" || { echo "check FAIL: binary $$s B > 64 KiB"; exit 1; }
+	 && [ $$s -le 98304 ] && echo "check ok ($$s B stripped)" || { echo "check FAIL: binary $$s B > 96 KiB"; exit 1; }
 
 install: wpet
 	install -Dm755 wpet $(HOME)/.local/bin/wpet

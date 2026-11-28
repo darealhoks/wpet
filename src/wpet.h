@@ -6,7 +6,7 @@
 
 // wl.c
 int  wl_init(void);                                   // returns display fd; exits on failure
-void wl_dispatch(void);                               // read + handle pending events; exits on disconnect
+int  wl_dispatch(void);                               // read + handle pending events, 1 if pet_input changed her; exits on disconnect
 void wl_flush(void);
 int  wl_out_find(const char *name);                   // output index or -1
 int  wl_out_count(void);
@@ -17,7 +17,8 @@ void wl_pet_hide(void);
 
 // sprite.c
 enum { SPR_IDLE, SPR_SLEEP = SPR_IDLE + 6, SPR_EAST0 = SPR_SLEEP + 6, SPR_EAST1, SPR_WEST0, SPR_WEST1,
-       SPR_FALL0, SPR_FALL1, SPR_NORTH0, SPR_NORTH1, SPR_N }; // idle and sleep have 6 frames each
+       SPR_FALL0, SPR_FALL1, SPR_NORTH0, SPR_NORTH1, SPR_DRAG, SPR_HAPPY = SPR_DRAG + 6,
+       SPR_N = SPR_HAPPY + 6 }; // idle, sleep, drag, happy have 6 frames each
 void sprite_load(void);
 const uint32_t *sprite(int id);
 
@@ -32,5 +33,7 @@ const char *kwm_focus(void);                          // last focused output nam
 
 // pet.c
 void pet_init(void);
-long pet_windows_changed(void);                        // both return ms until next tick, 0 = disarm
+enum { IN_MOVE, IN_GRAB, IN_DROP, IN_PET, IN_NAP };
+int  pet_input(int ev, int x, int y);                 // pointer on her, output-local logical; 1 if a redraw is due
+long pet_changed(void);                               // windows, outputs or input changed; both return ms until next tick, 0 = disarm
 long pet_tick(void);

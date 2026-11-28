@@ -23,12 +23,26 @@
 #include "../assets/neko/walk_south/1.xpm"
 #include "../assets/neko/walk_north/0.xpm"
 #include "../assets/neko/walk_north/1.xpm"
+#include "../assets/neko/dragged/0.xpm"
+#include "../assets/neko/dragged/1.xpm"
+#include "../assets/neko/dragged/2.xpm"
+#include "../assets/neko/dragged/3.xpm"
+#include "../assets/neko/dragged/4.xpm"
+#include "../assets/neko/dragged/5.xpm"
+#include "../assets/neko/happy/0.xpm"
+#include "../assets/neko/happy/1.xpm"
+#include "../assets/neko/happy/2.xpm"
+#include "../assets/neko/happy/3.xpm"
+#include "../assets/neko/happy/4.xpm"
+#include "../assets/neko/happy/5.xpm"
 
 static const char *const *src[SPR_N] = { // order matches the SPR_ enum in wpet.h
     neko_idle_0, neko_idle_1, neko_idle_2, neko_idle_3, neko_idle_4, neko_idle_5,
     neko_sleeping_0, neko_sleeping_1, neko_sleeping_2, neko_sleeping_3, neko_sleeping_4, neko_sleeping_5,
     neko_walk_east_0, neko_walk_east_1, neko_walk_west_0, neko_walk_west_1,
     neko_walk_south_0, neko_walk_south_1, neko_walk_north_0, neko_walk_north_1,
+    neko_dragged_0, neko_dragged_1, neko_dragged_2, neko_dragged_3, neko_dragged_4, neko_dragged_5,
+    neko_happy_0, neko_happy_1, neko_happy_2, neko_happy_3, neko_happy_4, neko_happy_5,
 };
 static uint32_t px[SPR_N][SPR_BUF * SPR_BUF];
 
