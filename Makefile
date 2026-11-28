@@ -1,11 +1,10 @@
 CC      ?= cc
 CFLAGS  ?= -Os -Wall -Wextra -std=c11 -D_GNU_SOURCE
-LDLIBS  = -lm
 SRC     = $(wildcard src/*.c)
 Q       = $(if $(V),,@)
 
 wpet: $(SRC) $(wildcard src/*.h)
-	$(Q)$(CC) $(CFLAGS) $(SRC) -o $@ $(LDLIBS)
+	$(Q)$(CC) $(CFLAGS) $(SRC) -o $@
 
 check:
 	$(Q)$(MAKE) -s wpet CFLAGS="$(CFLAGS) -Werror -g" >/dev/null && strip -o /tmp/wpet.$$$$ wpet \
