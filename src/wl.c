@@ -28,19 +28,20 @@ enum {
     SEAT_GET_POINTER = 0, SEAT_EV_CAPS = 0, SEAT_CAP_POINTER = 1,
     PTR_EV_ENTER = 0, PTR_EV_LEAVE = 1, PTR_EV_BUTTON = 3,
     RELMGR_GET_RELATIVE_POINTER = 1, REL_EV_MOTION = 0,
+    XDGMGR_GET_OUTPUT = 1, XDGOUT_DESTROY = 0, XDGOUT_EV_POS = 0,
     BTN_LEFT = 0x110, BTN_RIGHT = 0x111, BTN_MIDDLE = 0x112,
 };
 
 #define MAX_OUT 8
 #define BUF_BYTES (SPR_BUF * SPR_BUF * 4)
 
-typedef struct { uint32_t id, gname; char name[32]; int mw, mh, scale, transform; } Out;
+typedef struct { uint32_t id, gname; char name[32]; int mw, mh, scale, transform, lx, ly; uint32_t xid; } Out;
 
 static int fd = -1;
 static uint32_t next_id = ID_REGISTRY;
 static uint32_t rbuf[2048];
 static int rlen;
-static uint32_t compositor, shm, lshell, sync_cb, seat, pointer, relmgr, relptr;
+static uint32_t compositor, shm, lshell, sync_cb, seat, pointer, relmgr, relptr, xdgmgr;
 static int ptr_on, ptr_dirty, rel_x, rel_y; // rel_x/y: sub-pixel motion remainder, wl_fixed
 static int sync_done;
 static Out outs[MAX_OUT];
@@ -147,6 +148,12 @@ static int out_by_id(uint32_t id) {
     return -1;
 }
 
+// logical position only arrives through xdg-output; wl_output.geometry x/y is always 0 on wlroots
+static void xdg_bind(void) {
+    for (int i = 0; xdgmgr && i < MAX_OUT; i++)
+        if (outs[i].id && !outs[i].xid) REQ(xdgmgr, XDGMGR_GET_OUTPUT, outs[i].xid = new_id(), outs[i].id);
+}
+
 static void pet_destroy(void) {
     if (ptr_on) pet_input(IN_DROP, 0, 0); // the release would go to a dead surface
     ptr_on = 0;
@@ -198,11 +205,14 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
             seat = gbind(a[0], iface, 1); // v1: no frame/axis_source events to skip
         else if (!relmgr && !strcmp(iface, "zwp_relative_pointer_manager_v1"))
             relmgr = gbind(a[0], iface, 1);
+        else if (!xdgmgr && !strcmp(iface, "zxdg_output_manager_v1"))
+            { xdgmgr = gbind(a[0], iface, 1); xdg_bind(); }
         else if (!strcmp(iface, "wl_output") && ver >= 4) {
             int i = 0;
             for (; i < MAX_OUT && outs[i].id; i++) {}
             if (i == MAX_OUT) { fputs("wpet: too many outputs, ignoring one\n", stderr); return; }
             outs[i] = (Out){ .id = gbind(a[0], iface, 4), .gname = a[0], .scale = 1 };
+            xdg_bind();
         }
         return;
     }
@@ -210,6 +220,7 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         for (int i = 0; i < MAX_OUT; i++)
             if (outs[i].id && outs[i].gname == a[0]) {
                 if (pet.out == i) pet_destroy();
+                if (outs[i].xid) REQ0(outs[i].xid, XDGOUT_DESTROY);
                 outs[i] = (Out){ 0 };   // wl_output v4 has release, but the global is gone anyway
             }
         return;
@@ -259,6 +270,11 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         pet_commit();
         return;
     }
+    for (int i = 0; i < MAX_OUT; i++)
+        if (outs[i].xid && obj == outs[i].xid) {
+            if (op == XDGOUT_EV_POS && len >= 8) { outs[i].lx = (int32_t)a[0]; outs[i].ly = (int32_t)a[1]; }
+            return;
+        }
     int o = out_by_id(obj);
     if (o < 0) return;
     Out *out = &outs[o];
@@ -400,6 +416,19 @@ void wl_out_size(int o, int *w, int *h) {
     if (out->transform & 1) { int t = lw; lw = lh; lh = t; }   // 90/270, flipped or not
     *w = lw;
     *h = lh;
+}
+
+int wl_out_at(int o, int *x, int *y) {
+    if (!xdgmgr || o < 0 || o >= MAX_OUT || !outs[o].id) return -1;
+    int gx = outs[o].lx + *x, gy = outs[o].ly + *y, w, h;
+    for (int i = 0; i < MAX_OUT; i++) {
+        wl_out_size(i, &w, &h);
+        if (i == o || !wl_out_name(i) || gx < outs[i].lx || gx >= outs[i].lx + w || gy < outs[i].ly || gy >= outs[i].ly + h) continue;
+        *x = gx - outs[i].lx;
+        *y = gy - outs[i].ly;
+        return i;
+    }
+    return -1;
 }
 
 void wl_pet_show(int o, const uint32_t *argb, int x, int y) {

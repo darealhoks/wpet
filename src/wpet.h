@@ -12,6 +12,7 @@ int  wl_out_find(const char *name);                   // output index or -1
 int  wl_out_count(void);
 const char *wl_out_name(int o);                       // NULL until the name event arrived
 void wl_out_size(int o, int *w, int *h);              // logical px
+int  wl_out_at(int o, int *x, int *y);                // other output holding o-local x,y; rewrites them local to it, -1 if none
 void wl_pet_show(int o, const uint32_t *argb, int x, int y); // argb: SPR_BUF^2 premultiplied, x/y output-local logical
 void wl_pet_hide(void);
 

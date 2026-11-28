@@ -107,6 +107,13 @@ int pet_input(int ev, int dx, int dy) {
         int ow, oh;
         wl_out_size(out, &ow, &oh);
         x += dx; y += dy;
+        int cx = x + SPR / 2, cy = y + SPR / 2, o = cx < 0 || cx >= ow || cy < 0 || cy >= oh ? wl_out_at(out, &cx, &cy) : -1;
+        if (o >= 0) { // crossing drops her: her surface is rebuilt on the other output, the grab ends with it
+            out = o;
+            wl_out_size(out, &ow, &oh);
+            x = cx - SPR / 2; y = cy - SPR / 2;
+            set(FALL);
+        }
         x = x < 0 ? 0 : x > ow - SPR ? ow - SPR : x;
         y = y < 0 ? 0 : y > oh - SPR ? oh - SPR : y;
         return 1;
@@ -121,7 +128,9 @@ long pet_changed(void) {
     if (out < 0 || out >= wl_out_count() || !wl_out_name(out)) spawn();
     if (out < 0) return 0;
     if (state != FALL && state != CLIMB && state != DRAG) { // climber and dragged hang in screen coords
-        const Win *w = mine(ground);
+        const Win *w = mine(ground), *g = ground && !w ? kwm_find(ground) : NULL;
+        int o = g ? wl_out_find(g->out) : -1;
+        if (o >= 0) { out = o; w = g; } // her window moved to another output, she rides along
         if (ground && !w) set(FALL);
         else if (w) { x += w->x - ground_x; stand_on(w); }
     }
