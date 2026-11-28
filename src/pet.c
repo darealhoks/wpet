@@ -33,8 +33,6 @@ static const Win *mine(uint64_t id) {
     return w && n && !strcmp(w->out, n) ? w : NULL;
 }
 
-static int under(const Win *w, int px) { return px + SPR / 2 >= w->x && px + SPR / 2 < w->x + w->w; }
-
 // highest window top at or below the pet's feet; any overlap catches it, so it never drops into a tile gap
 static const Win *below(int px, int feet) {
     const Win *best = NULL;
@@ -52,8 +50,8 @@ static void stand_on(const Win *w) {
     ground_x = w ? w->x : 0;
     ground_w = w ? w->w : 0;
     y = (w ? w->y : oh) - SPR;
-    if (w && x + SPR / 2 < w->x) x = w->x - SPR / 2; // keep the centre over it so walk() can step
-    if (w && x + SPR / 2 >= w->x + w->w) x = w->x + w->w - SPR / 2 - 1;
+    if (w && x > w->x + w->w - SPR) x = w->x + w->w - SPR; // whole body on it
+    if (w && x < w->x) x = w->x;
 }
 
 static void draw(void) {
@@ -183,16 +181,16 @@ static void walk(void) {
     int ow, oh, nx = x + dir * WALK_PX;
     wl_out_size(out, &ow, &oh);
     const Win *g = mine(ground);
-    if (g && !under(g, nx)) { // at an edge: cross to a same-top neighbour, or go down/up the gap beside it
+    if (g && (nx < g->x || nx + SPR > g->x + g->w)) { // at an edge: cross to a same-top neighbour, or go down/up the gap beside it
         const Win *n = NULL;
         int c = (dir > 0 ? g->x + g->w : g->x) + dir * EDGE_OUT, taller = 0;
         for (int i = 0; i < kwm_count(); i++) {
             const Win *w = mine(kwm_win(i)->id);
             if (!w || w == g) continue;
-            if (w->y == g->y && under(w, nx)) n = w;
+            if (w->y == g->y && reach(w, c)) n = w;
             if (reach(w, c) && w->y < g->y && w->y + w->h > g->y) taller = 1;
         }
-        if (n && rand() % 3) { ground = n->id; ground_x = n->x; }
+        if (n && rand() % 3) { x = dir > 0 ? n->x : n->x + n->w - SPR; ground = n->id; ground_x = n->x; ground_w = n->w; return; } // hop the gap
         else if (!start_climb(c, taller && rand() & 1 ? -1 : 1)) { dir = -dir; return; }
         else return;
     }
