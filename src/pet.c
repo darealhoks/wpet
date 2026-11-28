@@ -45,16 +45,6 @@ static const Win *below(int px, int feet) {
     return best;
 }
 
-// topmost window whose body the pet stands inside, so it climbs out instead of floating over content
-static const Win *inside(int px, int feet) {
-    const Win *best = NULL;
-    for (int i = 0; i < kwm_count(); i++) {
-        const Win *w = mine(kwm_win(i)->id);
-        if (w && under(w, px) && w->y < feet && feet <= w->y + w->h && (!best || w->y < best->y)) best = w;
-    }
-    return best;
-}
-
 static void stand_on(const Win *w) {
     int ow, oh;
     wl_out_size(out, &ow, &oh);
@@ -112,11 +102,7 @@ int pet_input(int ev, int dx, int dy) {
     if (out < 0) return 0;
     if (ev == IN_GRAB) { set(DRAG); ground = 0; return 1; }
     if (state == DRAG) {
-        if (ev == IN_DROP) { // below() skips a window her feet are already past, so land on it here
-            const Win *in = inside(x, y + SPR);
-            if (in) { stand_on(in); set(STAND); } else set(FALL);
-            return 1;
-        }
+        if (ev == IN_DROP) { set(FALL); return 1; } // through the body she's over, onto the next top below
         if (ev != IN_MOVE) return 0;
         int ow, oh;
         wl_out_size(out, &ow, &oh);
@@ -137,11 +123,7 @@ long pet_changed(void) {
     if (state != FALL && state != CLIMB && state != DRAG) { // climber and dragged hang in screen coords
         const Win *w = mine(ground);
         if (ground && !w) set(FALL);
-        else {
-            if (w) { x += w->x - ground_x; stand_on(w); }
-            const Win *in = inside(x, y + SPR);
-            if (in) stand_on(in);
-        }
+        else if (w) { x += w->x - ground_x; stand_on(w); }
     }
     draw();
     return next();
