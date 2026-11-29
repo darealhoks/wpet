@@ -44,9 +44,9 @@ static int px(int pps) { // whole px to move this tick at pps sprite px per seco
 static void stand_on(const Win *w) {
     ground = w ? *w : (Win){ 0 };
     y = (w ? w->y : out->h) - spr_h;
-    if (w && x > w->x + w->w - spr_w) x = w->x + w->w - spr_w; // whole body on it
-    if (w && x < w->x) x = w->x;
 }
+
+static int over(void) { return ground.id && (x < ground.x || x + spr_w > ground.x + ground.w); } // part of her off her top
 
 static void show(long long t) { // and set the next tick: a frame step, or the rest of a state held still
     const Anim *a = anim();
@@ -111,6 +111,8 @@ void pet_changed(void) {
             out = o;
             x = w->x + (x + spr_w / 2 - ground.x) * (long long)w->w / ground.w - spr_w / 2;
             stand_on(w);
+            if (state != WALK && x > w->x + w->w - spr_w) x = w->x + w->w - spr_w; // a walker gets on by walking
+            if (state != WALK && x < w->x) x = w->x;
         }
     }
     show(now());
@@ -150,7 +152,7 @@ static void climb(void) {
 static void walk(void) {
     int nx = x + dir * px(WALK_PPS);
     const Win *g = &ground;
-    if (g->id && (nx < g->x || nx + spr_w > g->x + g->w)) { // edge: on to a same-top neighbour or the gap
+    if (g->id && (dir > 0 ? nx + spr_w > g->x + g->w : nx < g->x)) { // leading side only: an overhang behind walks on // edge: on to a same-top neighbour or the gap
         const Win *n = NULL;
         int c = (dir > 0 ? g->x + g->w : g->x) + dir * EDGE_OUT, taller = 0;
         EACH(w) {
@@ -183,13 +185,17 @@ static void step(long long t) {
         }
         int gy = (w ? w->y : out->h) - spr_h, ny = y + px(FALL_PPS);
         y = ny < gy ? ny : gy;
-        if (y == gy) { stand_on(w); set(STAND); }
+        if (y == gy) {
+            stand_on(w);
+            set(over() ? WALK : STAND);
+            if (state == WALK) dir = w->x + w->w / 2 > x + spr_w / 2 ? 1 : -1;
+        }
     } else if (state == CLIMB) {
         climb();
     } else if (state == WALK) {
         walk();
     }
-    if (hold[state].hi && t >= until) set(state == STAND ? rand() & 1 ? WALK : SLEEP : STAND);
+    if (hold[state].hi && t >= until && !(state == WALK && over())) set(state == STAND ? rand() & 1 ? WALK : SLEEP : STAND);
 }
 
 void pet_init(const char *name) {
