@@ -5,9 +5,9 @@ between them, naps, and can be carried around. A port of
 [xpet](https://github.com/uint23/xpet) in under 900 lines of C: raw Wayland wire, libc
 only, no wakeups while she rests. GPL-3.
 
-Needs river 0.4 with kwm, which tells her where the windows are.
+Needs river 0.4 with kwm, or mango 0.18.6 or later, which tells her where the windows are.
 
-    make
+    make            # kwm; `make WM=mango` for mango
     make install    # ~/.local/bin/wpet
     wpet            # the first pet in config.h
     wpet <name>     # another one
@@ -45,7 +45,7 @@ second, how long each state lasts, and the table of pets.
 
 ## Another window manager
 
-`src/kwm.c` is the only file that knows kwm. A backend is one `src/<name>.c` that
+`src/kwm.c` and `src/mango.c` are the only files that know their window manager. A backend is one `src/<name>.c` that
 provides what `src/wpet.h` lists under "the window manager backend": the window
 rectangles per output, the output she should appear on, and a file descriptor to poll.
 Build it with `make WM=<name>`.
