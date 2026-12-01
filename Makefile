@@ -21,7 +21,7 @@ check: config.h
 	 || { echo "check FAIL: build, or $$w B data+bss > 48 KiB, $$n libraries > 1"; exit 1; }
 
 install: wpet
-	install -Dm755 wpet $(HOME)/.local/bin/wpet
+	install -s -Dm755 wpet $(HOME)/.local/bin/wpet
 
 clean:
 	rm -f wpet
