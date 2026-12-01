@@ -7,7 +7,9 @@ die() { echo "fixmango: $*" >&2; exit 1; }
 patch=$(cd "$(dirname "$0")" && pwd)/drag.patch
 [ -f "$patch" ] || die "no $patch"
 old=$(command -v mango) || die "no mango in PATH"
-prefix=${old%/bin/mango}
+bin=$(dirname "$(readlink -f "$old")") # arch: /usr/sbin -> bin
+[ "${bin##*/}" = bin ] || die "mango is in $bin, not a bin folder"
+prefix=${bin%/bin}
 ver=$(mango -v 2>/dev/null | awk '{ sub(/\(.*/, "", $2); print $2 }') # "mango 0.18.9(release)"
 for t in git meson ninja; do command -v $t >/dev/null || die "needs $t"; done
 
