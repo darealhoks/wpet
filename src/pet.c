@@ -177,10 +177,10 @@ static void walk(void) {
 
 static void step(long long t) {
     frame++;
-    if (state == FALL) { // highest top below: any overlap catches, so never into a tile gap
+    if (state == FALL) { // highest top below its head, so dropped across a top it lands on it; any overlap catches, never a tile gap
         const Win *w = NULL;
         EACH(v) {
-            if (x >= v->x + v->w || x + spr_w <= v->x || v->y < y + spr_h || v->y > out->h) continue;
+            if (x >= v->x + v->w || x + spr_w <= v->x || v->y < y || v->y > out->h) continue;
             if (!w || v->y < w->y) w = v;
         }
         int gy = (w ? w->y : out->h) - spr_h, ny = y + px(FALL_PPS);
