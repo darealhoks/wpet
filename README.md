@@ -34,7 +34,7 @@ Left drag carries the pet, right click pets it, middle click toggles sleep.
 
 Configuration
 -------------
-Edit config.h and recompile. `SCALE` is logical px per sprite px; the output
+Edit config.h (copied from config.def.h on the first make) and recompile. `SCALE` is logical px per sprite px; the output
 scale multiplies it.
 
 

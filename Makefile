@@ -8,8 +8,11 @@ CHK     = /tmp/wpet.check.$$$$
 wpet: $(SRC) src/wpet.h config.h $(wildcard pets/*.xpm)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(SRC) -o $@
 
+config.h:
+	cp config.def.h $@
+
 # its own build, so no stale binary passes; bounds what bounds memory: file size, data+bss, libc alone
-check:
+check: config.h
 	@$(CC) $(CFLAGS) -Werror $(LDFLAGS) $(SRC) -o $(CHK) && strip $(CHK) \
 	 && s=$$(stat -c %s $(CHK)) && w=$$(size $(CHK) | awk 'NR == 2 { print $$2 + $$3 }') \
 	 && n=$$(readelf -d $(CHK) | grep -c NEEDED); rm -f $(CHK); \
