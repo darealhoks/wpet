@@ -16,6 +16,13 @@ Installation
     make WM=mango   # mango
     make install    # ~/.local/bin/wpet
 
+mango does not report floating windows moved or resized with the mouse, so the
+pet is left standing where they were. mango/fixmango.sh rebuilds the installed
+mango version with mango/drag.patch and, once asked, installs it over the old one.
+Run it in an empty folder, in a mango clone or beside one:
+
+    sh /path/to/wpet/mango/fixmango.sh
+
 
 Running wpet
 ------------
