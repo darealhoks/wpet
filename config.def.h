@@ -39,8 +39,8 @@
 /* pets: only these are compiled in; bare wpet runs the first */
 static const Pet pets[] = {
     /* name     sheet   lines        cell w, h  animations */
-    { "neko",   neko,   LEN(neko),   32, 32,    XPET },
-    { "triang", triang, LEN(triang), 13, 13,    TRIANG },
+    { "neko",   neko,   LEN(neko),   32, 31,    XPET },
+    { "triang", triang, LEN(triang), 13, 12,    TRIANG },
     { "bsd",    bsd,    LEN(bsd),    32, 32,    XPET },
-    { "dog",    dog,    LEN(dog),    32, 32,    XPET },
+    { "dog",    dog,    LEN(dog),    32, 31,    XPET },
 };
