@@ -14,7 +14,6 @@ Installation
 ------------
     make            # kwm, neko
     make WM=mango   # mango
-    make PET=dog    # neko, triang, bsd or dog; one pet per binary
     make install    # ~/.local/bin/wpet
 
 mango does not report floating windows moved or resized with the mouse, so the
@@ -27,7 +26,8 @@ Run it in an empty folder, in a mango clone or beside one:
 
 Running wpet
 ------------
-    wpet
+    wpet                    # the first pet in config.h, once
+    wpet neko 3 dog triang 2   # any mix, any count; a name without a count is one
 
 Left drag carries the pet, right click pets it, middle click toggles sleep.
 
@@ -35,7 +35,7 @@ Left drag carries the pet, right click pets it, middle click toggles sleep.
 Configuration
 -------------
 Edit config.h (copied from config.def.h on the first make) and recompile. `SCALE` is logical px per sprite px; the output
-scale multiplies it.
+scale multiplies it. A pet is one line of `pets[]`: comment it out and it is not compiled in.
 
 
 Adding a pet
@@ -45,16 +45,13 @@ transparent background, at most 57 colours, no partial alpha. Then:
 
     ./png2xpm cat.png cat > pets/cat.xpm   # needs imagemagick
 
-and in config.h, then `make PET=cat`:
+and in config.h, then `make` and `wpet cat`:
 
-    #elif PET_cat
     #include "pets/cat.xpm"
-    static const Pet pet = { "cat", cat, LEN(cat), 32, 32, {   // cell width, height
-        [STAND] = { 0, 6, 200 },                               // row, frames, ms per frame
-        ...
-    } };
+    ...
+        { "cat", cat, LEN(cat), 32, 32, XPET },   // cell width, height; XPET: xpet's row layout
 
-Every animation needs an entry, two may share a row: `STAND`, `SLEEP`, `WALK`
+or your own animation table, like `TRIANG`. Every animation needs an entry, two may share a row: `STAND`, `SLEEP`, `WALK`
 (east), `WEST`, `FALL` (also climbing down), `CLIMB`, `DRAG`, `HAPPY`.
 A sheet that does not match its table is refused. See `pets/neko.xpm`.
 

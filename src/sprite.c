@@ -6,12 +6,7 @@
 
 #define MAXPX 512 // max sprite side in logical px: wl.c and pet.c compute with it without overflow checks
 
-int spr_w, spr_h;
-static const Pet *sheet;
-static const char *const *rows; // the sheet's pixel rows
-static uint32_t lut[256];       // argb by pixel char; 1 = not in the palette
-
-void sprite_init(const Pet *p, int k) { // checks the whole sheet, so a blit reads only lut and the pixel rows
+void sprite_init(Sprite *s, const Pet *p, int k) { // checks the whole sheet, so a blit reads only lut and the pixel rows
     const char *const *x = p->xpm, *name = p->name;
     int w, h, nc, cpp;
     if (sscanf(x[0], "%d %d %d %d", &w, &h, &nc, &cpp) != 4) errx(1, "%s: bad xpm header", name);
@@ -21,6 +16,7 @@ void sprite_init(const Pet *p, int k) { // checks the whole sheet, so a blit rea
         errx(1, "%s: cell x SCALE must be 1 to %d px", name, MAXPX);
     if (w < 1 || h < 1 || w % p->w || h % p->h)
         errx(1, "%s: a %dx%d sheet is not whole %dx%d cells", name, w, h, p->w, p->h);
+    uint32_t *lut = s->lut; // argb by pixel char; 1 = not in the palette
     for (int i = 0; i < 256; i++) lut[i] = 1;
     for (int i = 1; i <= nc; i++) {
         const char *l = x[i];
@@ -43,20 +39,20 @@ void sprite_init(const Pet *p, int k) { // checks the whole sheet, so a blit rea
         if (m->row < 0 || m->row >= h / p->h || m->n < 1 || m->n > w / p->w || m->ms < 1)
             errx(1, "%s: animation %d is off the sheet or has no frames or ms", name, a);
     }
-    sheet = p;
-    rows = x + 1 + nc;
-    spr_w = p->w * k;
-    spr_h = p->h * k;
+    s->pet = p;
+    s->rows = x + 1 + nc;
+    s->w = p->w * k;
+    s->h = p->h * k;
 }
 
-void sprite_blit(int col, int row, uint32_t *dst, int k) {
-    int cw = sheet->w, ch = sheet->h;
-    k *= spr_w / cw; // SCALE
+void sprite_blit(const Sprite *s, int col, int row, uint32_t *dst, int k) {
+    int cw = s->pet->w, ch = s->pet->h;
+    k *= s->w / cw; // SCALE
     for (int y = row * ch; y < (row + 1) * ch; y++) {
-        const unsigned char *s = (const unsigned char *)rows[y] + col * cw;
+        const unsigned char *r = (const unsigned char *)s->rows[y] + col * cw;
         uint32_t *line = dst;
         for (int i = 0; i < cw; i++)
-            for (int j = 0; j < k; j++) *dst++ = lut[s[i]];
+            for (int j = 0; j < k; j++) *dst++ = s->lut[r[i]];
         for (int j = 1; j < k; j++, dst += cw * k) memcpy(dst, line, (size_t)(cw * k) * 4);
     }
 }

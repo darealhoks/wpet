@@ -1,5 +1,6 @@
 #include <err.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/mman.h>
@@ -47,12 +48,19 @@ static const struct { const char *iface; uint32_t ver, *id; } globals[] = { // e
 static Out outs[MAX_OUT];
 static long long rel_x, rel_y;      // pointer motion not yet handed on, wl_fixed
 
-static uint32_t bufs[3], *pix;      // bufs[2]: one clear px, on every base and on a grabbed sprite left behind
-static int busy[2], inked;          // inked: a buffer was drawn since the pool last gave its pages back
-static int scale, bw, bh, bytes;    // output scale both buffers were made for, size of one
-static Surf pet, grab;              // grab: surface a left press landed on, current or since replaced
-static int col, row, redraw;        // sheet cell; redraw: not drawn yet
-static int mx, my, moved;           // subsurface position; moved: not sent yet
+typedef struct { // one pet's surfaces and buffers
+    Surf s;
+    const Sprite *spr;
+    uint32_t bufs[3], *pix;      // bufs[2]: one clear px, on every base and on a grabbed sprite left behind
+    int busy[2], inked;          // inked: a buffer was drawn since the pool last gave its pages back
+    int scale, bw, bh, bytes;    // output scale both buffers were made for, size of one
+    int col, row, redraw;        // sheet cell; redraw: not drawn yet
+    int mx, my, moved;           // subsurface position; moved: not sent yet
+} View;
+
+static View *views, *gv, *hover; // gv: owner of grab; hover: view whose sprite has the pointer
+static int nview;
+static Surf grab;                // surface a left press landed on, current or since replaced
 
 static uint32_t new_id(void) { return ++next_id; }
 
@@ -112,34 +120,36 @@ static void drop(Surf *s) {
 }
 
 static void ungrab(void) {
-    if (grab.surf != pet.surf) drop(&grab);
+    if (gv && grab.surf != gv->s.surf) drop(&grab);
     grab = (Surf){ 0 };
+    gv = NULL;
 }
 
-static void pet_destroy(void) {
-    pet_input(IN_DROP, 0, 0); // the release would go to a dead surface
-    ungrab();
-    drop(&pet);
+static void pet_destroy(View *v) {
+    dirty |= pet_input((int)(v - views), IN_DROP, 0, 0); // the release would go to a dead surface
+    if (gv == v) ungrab();
+    if (hover == v) hover = NULL;
+    drop(&v->s);
     dirty = 1;
 }
 
-static void pet_commit(void) { // sends only what differs from what the compositor has
-    int b = !redraw ? -1 : !busy[0] ? 0 : !busy[1] ? 1 : -1; // both busy: the frame waits for a release
-    if (moved) {
+static void pet_commit(View *v) { // sends only what differs from what the compositor has
+    int b = !v->redraw ? -1 : !v->busy[0] ? 0 : !v->busy[1] ? 1 : -1; // both busy: the frame waits for a release
+    if (v->moved) {
         static uint32_t flip;
-        REQ(pet.sub, SUB_SET_POSITION, (uint32_t)mx, (uint32_t)my);
+        REQ(v->s.sub, SUB_SET_POSITION, (uint32_t)v->mx, (uint32_t)v->my);
         // river re-picks pointer focus only on motion or a wm cycle: under a resting pointer flip a margin
-        if (pet.over && !grab.surf) REQ(pet.ls, LS_SET_MARGIN, 0, flip ^= 1, 0, 0);
-        REQ(pet.base, SURFACE_COMMIT); // a subsurface position applies on its parent's commit
-        moved = 0;
+        if (v->s.over && !grab.surf) REQ(v->s.ls, LS_SET_MARGIN, 0, flip ^= 1, 0, 0);
+        REQ(v->s.base, SURFACE_COMMIT); // a subsurface position applies on its parent's commit
+        v->moved = 0;
     }
     if (b >= 0) {
-        sprite_blit(col, row, pix + b * bw * bh, scale);
-        REQ(pet.surf, SURFACE_ATTACH, bufs[b], 0, 0);
-        REQ(pet.surf, SURFACE_DAMAGE_BUFFER, 0, 0, bw, bh);
-        REQ(pet.surf, SURFACE_COMMIT);
-        busy[b] = inked = 1;
-        redraw = 0;
+        sprite_blit(v->spr, v->col, v->row, v->pix + b * v->bw * v->bh, v->scale);
+        REQ(v->s.surf, SURFACE_ATTACH, v->bufs[b], 0, 0);
+        REQ(v->s.surf, SURFACE_DAMAGE_BUFFER, 0, 0, v->bw, v->bh);
+        REQ(v->s.surf, SURFACE_COMMIT);
+        v->busy[b] = v->inked = 1;
+        v->redraw = 0;
     }
 }
 
@@ -173,7 +183,8 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
     if (obj == ID_REGISTRY && op == REGISTRY_EV_REMOVE && len >= 4) {
         for (Out *o = outs; o < outs + MAX_OUT; o++)
             if (o->id && o->gname == a[0]) {
-                if (pet.out == o || grab.out == o) pet_destroy();
+                for (View *v = views; v < views + nview; v++)
+                    if (v->s.out == o || (gv == v && grab.out == o)) pet_destroy(v);
                 if (o->xid) REQ(o->xid, XDGOUT_DESTROY);
                 *o = (Out){ 0 };   // wl_output v4 has release, but the global is gone anyway
                 dirty = 1;
@@ -191,37 +202,42 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
     if (obj == pointer) {
         // only sprite surfaces take input; a held button keeps events coming wherever the pointer goes
         int ev = op == PTR_EV_LEAVE ? IN_DROP : -1;
-        if (op == PTR_EV_ENTER && len >= 8) pet.over = a[1] == pet.surf;
-        if (op == PTR_EV_LEAVE) pet.over = 0;
+        View *t = grab.surf ? gv : hover;
+        if (op == PTR_EV_ENTER && len >= 8)
+            for (View *v = views; v < views + nview; v++)
+                if (a[1] == v->s.surf) (hover = v)->s.over = 1;
+        if (op == PTR_EV_LEAVE && hover) hover = (hover->s.over = 0, NULL);
         if (op == PTR_EV_BUTTON && len >= 16)
             ev = a[2] == BTN_LEFT ? (a[3] ? IN_GRAB : IN_DROP)
                : !a[3] ? -1 : a[2] == BTN_RIGHT ? IN_PET : a[2] == BTN_MIDDLE ? IN_NAP : -1;
-        if (ev == IN_GRAB && !grab.surf) grab = pet;
-        if (ev >= 0) dirty |= pet_input(ev, 0, 0);
-        if (ev == IN_DROP) ungrab();
+        if (ev == IN_GRAB && !grab.surf && t) grab = (gv = t)->s;
+        if (ev >= 0 && t) dirty |= pet_input((int)(t - views), ev, 0, 0);
+        if (ev == IN_DROP && grab.surf) ungrab();
         return;
     }
     if (obj == relptr) { // deltas: surface-local coords are against a position that may not be applied yet
         if (op != REL_EV_MOTION || len < 16) return;
         rel_x = rel_x % 256 + (int32_t)a[2]; // the sub-pixel remainder carries over
         rel_y = rel_y % 256 + (int32_t)a[3];
-        if (rel_x / 256 || rel_y / 256) dirty |= pet_input(IN_MOVE, rel_x / 256, rel_y / 256);
+        if (gv && (rel_x / 256 || rel_y / 256)) dirty |= pet_input((int)(gv - views), IN_MOVE, rel_x / 256, rel_y / 256);
         return;
     }
-    if (obj == bufs[0] || obj == bufs[1]) {
-        busy[obj == bufs[1]] = 0;
-        if (pet.configured) pet_commit(); // a frame skipped while both were busy
-        return;
-    }
-    if (obj == pet.ls || obj == grab.ls) {
-        if (op == LS_EV_CLOSED) pet_destroy();
-        if (op != LS_EV_CONFIGURE || obj != pet.ls || len < 12) return;
-        REQ(pet.ls, LS_ACK_CONFIGURE, a[0]); // river re-configures every layer surface when any one changes
-        if (pet.configured) return;
-        pet.configured = moved = 1;
-        REQ(pet.base, SURFACE_ATTACH, bufs[2], 0, 0); // committed with the sprite position
-        pet_commit();
-        return;
+    for (View *v = views; v < views + nview; v++) {
+        if (obj == v->bufs[0] || obj == v->bufs[1]) {
+            v->busy[obj == v->bufs[1]] = 0;
+            if (v->s.configured) pet_commit(v); // a frame skipped while both were busy
+            return;
+        }
+        if (obj == v->s.ls || (gv == v && obj == grab.ls)) {
+            if (op == LS_EV_CLOSED) pet_destroy(v);
+            if (op != LS_EV_CONFIGURE || obj != v->s.ls || len < 12) return;
+            REQ(v->s.ls, LS_ACK_CONFIGURE, a[0]); // river re-configures every layer surface when any one changes
+            if (v->s.configured) return;
+            v->s.configured = v->moved = 1;
+            REQ(v->s.base, SURFACE_ATTACH, v->bufs[2], 0, 0); // committed with the sprite position
+            pet_commit(v);
+            return;
+        }
     }
     for (Out *o = outs; o < outs + MAX_OUT; o++) {
         if (obj == o->id && op == OUTPUT_EV_NAME && wire_str(body, len, 0, &s)) {
@@ -262,7 +278,9 @@ int wl_dispatch(void) {
     return dirty;
 }
 
-int wl_init(void) {
+int wl_init(int n) {
+    if (!(views = calloc((size_t)n, sizeof *views))) err(1, "calloc");
+    nview = n;
     fd = dial("%s/%s");
     REQ(ID_DISPLAY, DISPLAY_GET_REGISTRY, ID_REGISTRY);
     REQ(ID_DISPLAY, DISPLAY_SYNC, sync_cb = new_id());
@@ -273,10 +291,11 @@ int wl_init(void) {
     return fd;
 }
 
-void wl_rest(void) {
-    if (!inked || busy[0] || busy[1]) return; // a held buffer is still the compositor's to read
-    madvise(pix, (size_t)bytes * 2, MADV_REMOVE);
-    inked = 0;
+void wl_rest(int i) {
+    View *v = &views[i];
+    if (!v->inked || v->busy[0] || v->busy[1]) return; // a held buffer is still the compositor's to read
+    madvise(v->pix, (size_t)v->bytes * 2, MADV_REMOVE);
+    v->inked = 0;
 }
 
 const Out *wl_out_find(const char *name) {
@@ -296,66 +315,70 @@ const Out *wl_out_at(const Out *o, int *x, int *y) {
     return NULL;
 }
 
-static void shm_make(int k) { // a fresh pool for output scale k: two sprite-sized buffers, then the clear px
-    for (int i = 0; pix && i < 3; i++) REQ(bufs[i], BUFFER_DESTROY);
-    if (pix) munmap(pix, (size_t)bytes * 2);
-    scale = k;
-    bw = spr_w * k;
-    bh = spr_h * k;
-    bytes = bw * bh * 4;
+static void shm_make(View *v, int k) { // a fresh pool for output scale k: two sprite-sized buffers, then the clear px
+    for (int i = 0; v->pix && i < 3; i++) REQ(v->bufs[i], BUFFER_DESTROY);
+    if (v->pix) munmap(v->pix, (size_t)v->bytes * 2);
+    v->scale = k;
+    v->bw = v->spr->w * k;
+    v->bh = v->spr->h * k;
+    v->bytes = v->bw * v->bh * 4;
     int mfd = memfd_create("wpet", MFD_CLOEXEC);
-    if (mfd < 0 || ftruncate(mfd, bytes * 2 + 4) < 0) err(1, "memfd");
-    pix = mmap(NULL, (size_t)bytes * 2, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
-    if (pix == MAP_FAILED) err(1, "mmap");
+    if (mfd < 0 || ftruncate(mfd, v->bytes * 2 + 4) < 0) err(1, "memfd");
+    v->pix = mmap(NULL, (size_t)v->bytes * 2, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
+    if (v->pix == MAP_FAILED) err(1, "mmap");
     uint32_t pool = new_id();
-    req((uint32_t[]){ shm, SHM_CREATE_POOL, pool, (uint32_t)bytes * 2 + 4 }, 4, mfd); // fd out of band
+    req((uint32_t[]){ shm, SHM_CREATE_POOL, pool, (uint32_t)v->bytes * 2 + 4 }, 4, mfd); // fd out of band
     wl_flush();
     close(mfd);
     for (int i = 0; i < 2; i++)
-        REQ(pool, POOL_CREATE_BUFFER, bufs[i] = new_id(), (uint32_t)(i * bytes), bw, bh, bw * 4, SHM_ARGB8888);
-    REQ(pool, POOL_CREATE_BUFFER, bufs[2] = new_id(), (uint32_t)bytes * 2, 1, 1, 4, SHM_ARGB8888);
+        REQ(pool, POOL_CREATE_BUFFER, v->bufs[i] = new_id(), (uint32_t)(i * v->bytes), v->bw, v->bh, v->bw * 4, SHM_ARGB8888);
+    REQ(pool, POOL_CREATE_BUFFER, v->bufs[2] = new_id(), (uint32_t)v->bytes * 2, 1, 1, 4, SHM_ARGB8888);
     REQ(pool, POOL_DESTROY); // the memory lives until its buffers go
-    busy[0] = busy[1] = inked = 0;
+    v->busy[0] = v->busy[1] = v->inked = 0;
 }
 
-void wl_pet_show(const Out *o, int c, int r, int x, int y) {
-    redraw |= c != col || r != row;
-    col = c;
-    row = r;
-    moved |= x != mx || y != my;
-    mx = x;
-    my = y;
-    if (pet.out == o && scale == o->scale) {
-        if (pet.configured) pet_commit();
+void wl_pet_show(int i, const Sprite *spr, const Out *o, int c, int r, int x, int y) {
+    View *v = &views[i];
+    v->spr = spr;
+    v->redraw |= c != v->col || r != v->row;
+    v->col = c;
+    v->row = r;
+    v->moved |= x != v->mx || y != v->my;
+    v->mx = x;
+    v->my = y;
+    if (v->s.out == o && v->scale == o->scale) {
+        if (v->s.configured) pet_commit(v);
         return;
     }
-    if (grab.surf && grab.surf == pet.surf) { // crossing mid-drag: old surface keeps the grab, pet gets a new one
-        REQ(pet.surf, SURFACE_SET_BUFFER_SCALE, 1); // the clear px is a whole buffer only at scale 1
-        REQ(pet.surf, SURFACE_ATTACH, bufs[2], 0, 0);
-        REQ(pet.surf, SURFACE_DAMAGE_BUFFER, 0, 0, 1, 1);
-        REQ(pet.surf, SURFACE_COMMIT);
+    if (grab.surf && grab.surf == v->s.surf) { // crossing mid-drag: old surface keeps the grab, pet gets a new one
+        REQ(v->s.surf, SURFACE_SET_BUFFER_SCALE, 1); // the clear px is a whole buffer only at scale 1
+        REQ(v->s.surf, SURFACE_ATTACH, v->bufs[2], 0, 0);
+        REQ(v->s.surf, SURFACE_DAMAGE_BUFFER, 0, 0, 1, 1);
+        REQ(v->s.surf, SURFACE_COMMIT);
     } else {
-        drop(&pet);
-        busy[0] = busy[1] = 0;   // surface gone, the compositor drops its hold on them
+        if (hover == v) hover = NULL;
+        drop(&v->s);
+        v->busy[0] = v->busy[1] = 0;   // surface gone, the compositor drops its hold on them
     }
-    if (scale != o->scale) shm_make(o->scale);
-    pet = (Surf){ .out = o };
-    redraw = 1;
-    REQ(compositor, COMPOSITOR_CREATE_SURFACE, pet.base = new_id());
+    if (v->scale != o->scale) shm_make(v, o->scale);
+    Surf *s = &v->s;
+    *s = (Surf){ .out = o };
+    v->redraw = 1;
+    REQ(compositor, COMPOSITOR_CREATE_SURFACE, s->base = new_id());
     uint32_t rg = new_id();
     REQ(compositor, COMPOSITOR_CREATE_REGION, rg);
-    REQ(pet.base, SURFACE_SET_INPUT_REGION, rg); // empty: the base pixel must not eat clicks in the corner
+    REQ(s->base, SURFACE_SET_INPUT_REGION, rg); // empty: the base pixel must not eat clicks in the corner
     REQ(rg, REGION_DESTROY);
-    pet.ls = new_id();
-    uint32_t m[] = { lshell, LSHELL_GET_LAYER_SURFACE, pet.ls, pet.base, o->id, LAYER_TOP, 5, 0, 0 };
+    s->ls = new_id();
+    uint32_t m[] = { lshell, LSHELL_GET_LAYER_SURFACE, s->ls, s->base, o->id, LAYER_TOP, 5, 0, 0 };
     memcpy(m + 7, "wpet", 5); // namespace: a 5 byte string padded to 8
     req(m, sizeof m / 4, -1);
-    REQ(pet.ls, LS_SET_SIZE, 1, 1);
-    REQ(pet.ls, LS_SET_ANCHOR, ANCHOR_TOP | ANCHOR_LEFT);
-    REQ(pet.ls, LS_SET_EXCLUSIVE_ZONE, (uint32_t)-1);
-    REQ(compositor, COMPOSITOR_CREATE_SURFACE, pet.surf = new_id());
-    REQ(pet.surf, SURFACE_SET_BUFFER_SCALE, o->scale);
-    REQ(subcomp, SUBCOMP_GET_SUBSURFACE, pet.sub = new_id(), pet.surf, pet.base);
-    REQ(pet.sub, SUB_SET_DESYNC); // frames commit without the base
-    REQ(pet.base, SURFACE_COMMIT);
+    REQ(s->ls, LS_SET_SIZE, 1, 1);
+    REQ(s->ls, LS_SET_ANCHOR, ANCHOR_TOP | ANCHOR_LEFT);
+    REQ(s->ls, LS_SET_EXCLUSIVE_ZONE, (uint32_t)-1);
+    REQ(compositor, COMPOSITOR_CREATE_SURFACE, s->surf = new_id());
+    REQ(s->surf, SURFACE_SET_BUFFER_SCALE, o->scale);
+    REQ(subcomp, SUBCOMP_GET_SUBSURFACE, s->sub = new_id(), s->surf, s->base);
+    REQ(s->sub, SUB_SET_DESYNC); // frames commit without the base
+    REQ(s->base, SURFACE_COMMIT);
 }

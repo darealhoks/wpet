@@ -16,13 +16,12 @@ int dial(const char *fmt) {
     return s;
 }
 
-int main(void) {
-    pet_init();
-    struct pollfd p[] = { { .fd = wl_init(), .events = POLLIN }, { .fd = wm_connect(), .events = POLLIN } };
+int main(int argc, char **argv) {
+    int n = pet_init(argc, argv);
+    struct pollfd p[] = { { .fd = wl_init(n), .events = POLLIN }, { .fd = wm_connect(), .events = POLLIN } };
     for (;;) {
         int wait = pet_tick(), changed = 0; // by the clock, not poll's return: a busy socket can't starve the pet
         wl_flush();
-        if (wait < 0 || wait > 1000) wl_rest(); // 1000: past any frame time, else rest between frames
         if (poll(p, 2, wait) < 0) continue;
         if (p[0].revents) changed |= wl_dispatch();
         if (p[1].revents) changed |= wm_read();
