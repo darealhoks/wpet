@@ -20,7 +20,7 @@ typedef struct { int row, n, ms; } Anim;            // sheet row, frames, ms per
 typedef struct { const char *name; const char *const *xpm; int lines, w, h; Anim anim[NANIM]; } Pet; // cell w, h
 
 typedef struct { const Pet *pet; const char *const *rows; int w, h; uint32_t lut[256]; } Sprite; // w, h: logical px, cell x SCALE
-void sprite_init(Sprite *s, const Pet *p, int scale); // exits on a malformed sheet
+void sprite_init(Sprite *s, const Pet *p, double scale); // exits on a malformed sheet
 void sprite_blit(const Sprite *s, int col, int row, uint32_t *dst, int bw, int bh); // dst: bw x bh device px, all written
 void wl_pet_show(int i, const Sprite *s, const Out *o, int col, int row, int x, int y); // pet i; sheet cell; x,y output-local logical px
 

@@ -6,13 +6,13 @@
 
 #define MAXPX 512 // max sprite side in logical px: wl.c and pet.c compute with it without overflow checks
 
-void sprite_init(Sprite *s, const Pet *p, int k) { // checks the whole sheet, so a blit reads only lut and the pixel rows
+void sprite_init(Sprite *s, const Pet *p, double k) { // checks the whole sheet, so a blit reads only lut and the pixel rows
     const char *const *x = p->xpm, *name = p->name;
     int w, h, nc, cpp;
     if (sscanf(x[0], "%d %d %d %d", &w, &h, &nc, &cpp) != 4) errx(1, "%s: bad xpm header", name);
     if (cpp != 1 || nc < 1 || nc > 255) errx(1, "%s: want 1 char per pixel and 1 to 255 colours", name);
     if (p->lines != 1 + nc + h) errx(1, "%s: colour and pixel lines do not add up to the header", name);
-    if (k < 1 || p->w < 1 || p->h < 1 || p->w > MAXPX / k || p->h > MAXPX / k)
+    if (p->w < 1 || p->h < 1 || !(p->w * k >= 1 && p->h * k >= 1 && p->w * k <= MAXPX && p->h * k <= MAXPX))
         errx(1, "%s: cell x SCALE must be 1 to %d px", name, MAXPX);
     if (w < 1 || h < 1 || w % p->w || h % p->h)
         errx(1, "%s: a %dx%d sheet is not whole %dx%d cells", name, w, h, p->w, p->h);
@@ -41,8 +41,8 @@ void sprite_init(Sprite *s, const Pet *p, int k) { // checks the whole sheet, so
     }
     s->pet = p;
     s->rows = x + 1 + nc;
-    s->w = p->w * k;
-    s->h = p->h * k;
+    s->w = (int)(p->w * k + .5);
+    s->h = (int)(p->h * k + .5);
 }
 
 void sprite_blit(const Sprite *s, int col, int row, uint32_t *dst, int bw, int bh) {

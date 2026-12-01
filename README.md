@@ -41,10 +41,10 @@ Configuration
 -------------
 The configuration of wpet is done by editing config.h (copied from
 config.def.h on the first make) and recompiling. SCALE is logical px per
-sprite px; the output scale multiplies it. At a fractional output scale the
-sprite stays sharp but its px are even only where SCALE times the scale is
-whole: SCALE 2 at 1.5 or 2.5, SCALE 4 at 1.25 or 1.75. A pet not listed in
-pets[] is not compiled in.
+sprite px and may be fractional; the output scale multiplies it. The sprite
+stays sharp but its px are even only where SCALE times the output scale and
+the cell size times SCALE are whole: SCALE 2 at 1.5 or 2.5, SCALE 2.5 at 2
+for an even cell. A pet not listed in pets[] is not compiled in.
 
 
 Adding a pet

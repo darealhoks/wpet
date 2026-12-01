@@ -45,7 +45,7 @@ static const Anim *anim(void) {
 }
 
 static int px(int pps) { // whole px to move this tick at pps sprite px per second
-    p->sub += pps * SCALE * anim()->ms;
+    p->sub += (int)(pps * SCALE * anim()->ms + .5);
     int d = p->sub / 1000;
     p->sub %= 1000;
     return d;
