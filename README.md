@@ -12,8 +12,9 @@ river 0.4 with kwm, or mango >= 0.18.6. The compositor must offer
 
 Installation
 ------------
-    make            # kwm
+    make            # kwm, neko
     make WM=mango   # mango
+    make PET=dog    # neko, triang, bsd or dog; one pet per binary
     make install    # ~/.local/bin/wpet
 
 mango does not report floating windows moved or resized with the mouse, so the
@@ -26,8 +27,7 @@ Run it in an empty folder, in a mango clone or beside one:
 
 Running wpet
 ------------
-    wpet            # first pet in config.h
-    wpet <name>
+    wpet
 
 Left drag carries the pet, right click pets it, middle click toggles sleep.
 
@@ -45,13 +45,14 @@ transparent background, at most 57 colours, no partial alpha. Then:
 
     ./png2xpm cat.png cat > pets/cat.xpm   # needs imagemagick
 
-and in config.h:
+and in config.h, then `make PET=cat`:
 
+    #elif PET_cat
     #include "pets/cat.xpm"
-    { "cat", cat, LEN(cat), 32, 32, {      // cell width, height
-        [STAND] = { 0, 6, 200 },           // row, frames, ms per frame
+    static const Pet pet = { "cat", cat, LEN(cat), 32, 32, {   // cell width, height
+        [STAND] = { 0, 6, 200 },                               // row, frames, ms per frame
         ...
-    } },
+    } };
 
 Every animation needs an entry, two may share a row: `STAND`, `SLEEP`, `WALK`
 (east), `WEST`, `FALL` (also climbing down), `CLIMB`, `DRAG`, `HAPPY`.

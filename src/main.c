@@ -16,8 +16,8 @@ int dial(const char *fmt) {
     return s;
 }
 
-int main(int argc, char **argv) {
-    pet_init(argc > 1 ? argv[1] : NULL);
+int main(void) {
+    pet_init();
     struct pollfd p[] = { { .fd = wl_init(), .events = POLLIN }, { .fd = wm_connect(), .events = POLLIN } };
     for (;;) {
         int wait = pet_tick(), changed = 0; // by the clock, not poll's return: a busy socket can't starve the pet

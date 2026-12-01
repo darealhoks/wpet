@@ -35,7 +35,7 @@ int  wm_read(void);                                 // fd readable; 1 if wins or
 Win *wm_find(uint64_t id);
 
 enum { IN_MOVE, IN_GRAB, IN_DROP, IN_PET, IN_NAP };
-void pet_init(const char *name);                    // NULL: the first in config.h; exits on an unknown name
+void pet_init(void);
 int  pet_input(int ev, int dx, int dy);             // pointer on the pet; IN_MOVE has a logical px delta; 1 = redraw
 void pet_changed(void);                             // windows, outputs or input changed
 int  pet_tick(void);                                // steps the pet if its tick is due; ms to the next, -1 = none

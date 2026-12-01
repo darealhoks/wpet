@@ -1,4 +1,3 @@
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -15,7 +14,6 @@ static const struct { int loops, lo, hi; } hold[NANIM] = {
     [HAPPY] = { 0, HAPPY_MS },
 };
 
-static const Pet *pet;
 static const Out *out;
 static int x, y, dir, vy, state, frame;
 static int period, sub;      // ms between ticks as last set; 1/1000 px not yet moved
@@ -31,7 +29,7 @@ static long long now(void) {
 static int rnd(int lo, int hi) { return lo + rand() % (hi - lo + 1); }
 
 static const Anim *anim(void) {
-    return &pet->anim[state == WALK && dir < 0 ? WEST : state == CLIMB && vy > 0 ? FALL : state];
+    return &pet.anim[state == WALK && dir < 0 ? WEST : state == CLIMB && vy > 0 ? FALL : state];
 }
 
 static int px(int pps) { // whole px to move this tick at pps sprite px per second
@@ -198,14 +196,8 @@ static void step(long long t) {
     if (hold[state].hi && t >= until && !(state == WALK && over())) set(state == STAND ? rand() & 1 ? WALK : SLEEP : STAND);
 }
 
-void pet_init(const char *name) {
-    for (pet = pets; name && pet < pets + LEN(pets) && strcmp(pet->name, name); pet++);
-    if (pet == pets + LEN(pets)) {
-        fprintf(stderr, "wpet: no pet '%s'; the pets are:\n", name);
-        for (pet = pets; pet < pets + LEN(pets); pet++) fprintf(stderr, "  %s\n", pet->name);
-        exit(1);
-    }
-    sprite_init(pet, SCALE);
+void pet_init(void) {
+    sprite_init(&pet, SCALE);
 }
 
 int pet_tick(void) {
