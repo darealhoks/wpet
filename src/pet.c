@@ -103,6 +103,8 @@ void pet_changed(void) {
     if (!out) return;
     if (ground.id && state != FALL && state != CLIMB && state != DRAG) { // those hang in screen coords
         const Win *w = wm_find(ground.id);
+        if (!w) // a top right under its feet takes over, as a workspace switch swaps windows in one cycle
+            EACH(v) if (!w && v->y == ground.y && x < v->x + v->w && x + spr_w > v->x) ground = *(w = v);
         const Out *o = w ? wl_out_find(w->out) : NULL;
         if (!o) set(FALL);
         else { // ride the window, across outputs too, same spot on a resized top
