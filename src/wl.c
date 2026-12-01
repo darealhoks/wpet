@@ -27,7 +27,7 @@ enum {
 #define MAX_OUT 8
 #define MAX_SCALE 8 // times MAXPX in sprite.c: both buffers stay under 2^31 bytes
 
-// base: clear 1x1 layer surface at the output origin. surf: her sprite, its subsurface, moved by set_position
+// base: clear 1x1 layer surface at the output origin. surf: the sprite, a subsurface, moved by set_position
 // as a layer surface margin move makes river re-arrange the output and cycle the wm. over: pointer on surf
 typedef struct { uint32_t base, ls, surf, sub; const Out *out; int configured, over; } Surf;
 
@@ -47,11 +47,11 @@ static const struct { const char *iface; uint32_t ver, *id; } globals[] = { // e
 static Out outs[MAX_OUT];
 static long long rel_x, rel_y;      // pointer motion not yet handed on, wl_fixed
 
-static uint32_t bufs[3], *pix;      // bufs[2]: one clear px, on every base and on a grabbed sprite she left
+static uint32_t bufs[3], *pix;      // bufs[2]: one clear px, on every base and on a grabbed sprite left behind
 static int busy[2], inked;          // inked: a buffer was drawn since the pool last gave its pages back
-static int scale, bw, bh, bytes;    // the output scale her two buffers were made for, the size of one
-static Surf pet, grab;              // grab: where a left press landed, hers or one she was dragged off since
-static int col, row, redraw;        // her sheet cell; redraw: not drawn yet
+static int scale, bw, bh, bytes;    // output scale both buffers were made for, size of one
+static Surf pet, grab;              // grab: surface a left press landed on, current or since replaced
+static int col, row, redraw;        // sheet cell; redraw: not drawn yet
 static int mx, my, moved;           // subsurface position; moved: not sent yet
 
 static uint32_t new_id(void) { return ++next_id; }
@@ -189,7 +189,7 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         return;
     }
     if (obj == pointer) {
-        // only her sprite surfaces take input; a held button keeps events coming wherever the pointer goes
+        // only sprite surfaces take input; a held button keeps events coming wherever the pointer goes
         int ev = op == PTR_EV_LEAVE ? IN_DROP : -1;
         if (op == PTR_EV_ENTER && len >= 8) pet.over = a[1] == pet.surf;
         if (op == PTR_EV_LEAVE) pet.over = 0;
@@ -219,7 +219,7 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         REQ(pet.ls, LS_ACK_CONFIGURE, a[0]); // river re-configures every layer surface when any one changes
         if (pet.configured) return;
         pet.configured = moved = 1;
-        REQ(pet.base, SURFACE_ATTACH, bufs[2], 0, 0); // committed with her position
+        REQ(pet.base, SURFACE_ATTACH, bufs[2], 0, 0); // committed with the sprite position
         pet_commit();
         return;
     }
@@ -296,7 +296,7 @@ const Out *wl_out_at(const Out *o, int *x, int *y) {
     return NULL;
 }
 
-static void shm_make(int k) { // a fresh pool for output scale k: two buffers her size, then the clear px
+static void shm_make(int k) { // a fresh pool for output scale k: two sprite-sized buffers, then the clear px
     for (int i = 0; pix && i < 3; i++) REQ(bufs[i], BUFFER_DESTROY);
     if (pix) munmap(pix, (size_t)bytes * 2);
     scale = k;
@@ -329,7 +329,7 @@ void wl_pet_show(const Out *o, int c, int r, int x, int y) {
         if (pet.configured) pet_commit();
         return;
     }
-    if (grab.surf && grab.surf == pet.surf) { // crossing mid-drag: it keeps the grab, she gets a new one
+    if (grab.surf && grab.surf == pet.surf) { // crossing mid-drag: old surface keeps the grab, pet gets a new one
         REQ(pet.surf, SURFACE_SET_BUFFER_SCALE, 1); // the clear px is a whole buffer only at scale 1
         REQ(pet.surf, SURFACE_ATTACH, bufs[2], 0, 0);
         REQ(pet.surf, SURFACE_DAMAGE_BUFFER, 0, 0, 1, 1);
@@ -356,6 +356,6 @@ void wl_pet_show(const Out *o, int c, int r, int x, int y) {
     REQ(compositor, COMPOSITOR_CREATE_SURFACE, pet.surf = new_id());
     REQ(pet.surf, SURFACE_SET_BUFFER_SCALE, o->scale);
     REQ(subcomp, SUBCOMP_GET_SUBSURFACE, pet.sub = new_id(), pet.surf, pet.base);
-    REQ(pet.sub, SUB_SET_DESYNC); // her frames commit without the base
+    REQ(pet.sub, SUB_SET_DESYNC); // frames commit without the base
     REQ(pet.base, SURFACE_COMMIT);
 }

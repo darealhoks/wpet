@@ -18,8 +18,8 @@ static const struct { int loops, lo, hi; } hold[NANIM] = {
 static const Pet *pet;
 static const Out *out;
 static int x, y, dir, vy, state, frame;
-static int period, sub;      // ms between ticks as last set; 1/1000 px she has yet to move
-static long long until, due; // monotonic ms: her state ends, her next tick
+static int period, sub;      // ms between ticks as last set; 1/1000 px not yet moved
+static long long until, due; // monotonic ms: state end, next tick
 static Win ground;           // window stood on as the wm last described it, id 0 = output bottom
 
 static long long now(void) {
@@ -46,7 +46,7 @@ static void stand_on(const Win *w) {
     y = (w ? w->y : out->h) - spr_h;
 }
 
-static int over(void) { return ground.id && (x < ground.x || x + spr_w > ground.x + ground.w); } // part of her off her top
+static int over(void) { return ground.id && (x < ground.x || x + spr_w > ground.x + ground.w); } // partly off the top it stands on
 
 static void show(long long t) { // and set the next tick: a frame step, or the rest of a state held still
     const Anim *a = anim();
@@ -75,7 +75,7 @@ static void spawn(void) {
     set(FALL);
 }
 
-static void keep(int mx, int my) { // clamp her to the output, mx and my px of her allowed past its edges
+static void keep(int mx, int my) { // clamp to the output, mx and my px allowed past its edges
     x = x < -mx ? -mx : x > out->w - spr_w + mx ? out->w - spr_w + mx : x;
     y = y < -my ? -my : y > out->h - spr_h + my ? out->h - spr_h + my : y;
 }
@@ -84,7 +84,7 @@ int pet_input(int ev, int dx, int dy) {
     if (!out) return 0;
     if (ev == IN_GRAB) { set(DRAG); return 1; }
     if (state == DRAG) {
-        if (ev == IN_DROP) { keep(0, 0); set(FALL); return 1; } // through a body she's over, to the next top
+        if (ev == IN_DROP) { keep(0, 0); set(FALL); return 1; } // through a window under the pet, to the next top
         if (ev != IN_MOVE) return 0;
         x += dx;
         y += dy;
@@ -107,7 +107,7 @@ void pet_changed(void) {
         const Win *w = wm_find(ground.id);
         const Out *o = w ? wl_out_find(w->out) : NULL;
         if (!o) set(FALL);
-        else { // she rides her window, to another output too, at the same spot along a resized top
+        else { // ride the window, across outputs too, same spot on a resized top
             out = o;
             x = w->x + (x + spr_w / 2 - ground.x) * (long long)w->w / ground.w - spr_w / 2;
             stand_on(w);
@@ -135,7 +135,7 @@ static void climb(void) {
     EACH(w) // a top crossed this step, on either side
         if (!land && reach(w, c) && (vy < 0 ? f1 <= w->y && w->y < f0 : f0 < w->y && w->y <= f1)) land = w;
     int ny = f1 - spr_h, blocked = vy < 0 ? ny < 0 : f1 >= out->h;
-    if (land && (vy < 0 || blocked || rand() & 1)) { // going up, always: nothing is beside her above it
+    if (land && (vy < 0 || blocked || rand() & 1)) { // always when going up: nothing beside above it
         set(WALK);
         stand_on(land);
         dir = land->x + land->w / 2 > c ? 1 : -1;
@@ -164,7 +164,7 @@ static void walk(void) {
         else if (!start_climb(c, taller && rand() & 1 ? -1 : 1)) dir = -dir;
         return;
     }
-    if (!g->id) { // on the floor: climb the first window edge she passes
+    if (!g->id) { // on the floor: climb the first window edge passed
         int c0 = x + spr_w / 2, c1 = nx + spr_w / 2;
         EACH(w) {
             int e = dir > 0 ? w->x : w->x + w->w;
@@ -177,7 +177,7 @@ static void walk(void) {
 
 static void step(long long t) {
     frame++;
-    if (state == FALL) { // the highest top under her: any overlap catches her, so never into a tile gap
+    if (state == FALL) { // highest top below: any overlap catches, so never into a tile gap
         const Win *w = NULL;
         EACH(v) {
             if (x >= v->x + v->w || x + spr_w <= v->x || v->y < y + spr_h || v->y > out->h) continue;

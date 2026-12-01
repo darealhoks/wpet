@@ -15,12 +15,12 @@ const Out *wl_out_find(const char *name);           // NULL until it is both nam
 const Out *wl_out_at(const Out *o, int *x, int *y); // other output holding o-local x,y, made local to it
 void wl_pet_show(const Out *o, int col, int row, int x, int y); // sheet cell; x,y output-local logical px
 
-// her states; each is also the animation it shows, but WALK heading left shows WEST and climbing down FALL
+// states; each is also the animation it shows, but WALK heading left shows WEST and climbing down FALL
 enum { STAND, SLEEP, WALK, WEST, FALL, CLIMB, DRAG, HAPPY, NANIM };
 typedef struct { int row, n, ms; } Anim;            // sheet row, frames, ms per frame
 typedef struct { const char *name; const char *const *xpm; int lines, w, h; Anim anim[NANIM]; } Pet; // cell w, h
 
-extern int spr_w, spr_h;                            // her size in logical px: cell x SCALE
+extern int spr_w, spr_h;                            // sprite size in logical px: cell x SCALE
 void sprite_init(const Pet *p, int scale);          // exits on a malformed sheet
 void sprite_blit(int col, int row, uint32_t *dst, int k); // k: output scale; dst: (spr_w*k)x(spr_h*k), all written
 
@@ -29,13 +29,13 @@ void sprite_blit(int col, int row, uint32_t *dst, int k); // k: output scale; ds
 typedef struct { uint64_t id; char out[32]; int x, y, w, h; } Win;
 extern Win wm_wins[];
 extern int wm_nwin;
-extern char wm_focus[32];                           // output she spawns on, "" until known
+extern char wm_focus[32];                           // output to spawn on, "" until known
 int  wm_connect(void);                              // returns the fd main polls; exits on failure
 int  wm_read(void);                                 // fd readable; 1 if wins or focus changed; may reconnect
 Win *wm_find(uint64_t id);
 
 enum { IN_MOVE, IN_GRAB, IN_DROP, IN_PET, IN_NAP };
 void pet_init(const char *name);                    // NULL: the first in config.h; exits on an unknown name
-int  pet_input(int ev, int dx, int dy);             // pointer on her; IN_MOVE has a logical px delta; 1 = redraw
+int  pet_input(int ev, int dx, int dy);             // pointer on the pet; IN_MOVE has a logical px delta; 1 = redraw
 void pet_changed(void);                             // windows, outputs or input changed
-int  pet_tick(void);                                // steps her if her tick is due; ms to the next, -1 = none
+int  pet_tick(void);                                // steps the pet if its tick is due; ms to the next, -1 = none

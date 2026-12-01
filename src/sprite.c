@@ -4,7 +4,7 @@
 #include <string.h>
 #include "wpet.h"
 
-#define MAXPX 512 // her side in logical px at most: wl.c and pet.c compute with it without overflow checks
+#define MAXPX 512 // max sprite side in logical px: wl.c and pet.c compute with it without overflow checks
 
 int spr_w, spr_h;
 static const Pet *sheet;
