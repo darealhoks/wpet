@@ -2,6 +2,9 @@
 
 /* appearance */
 #define SCALE       2       /* logical px per sprite px; output scale multiplies it */
+/* sprite px stay even blocks only where SCALE x output scale is whole:
+ * SCALE 1 at 1, 2, 3; SCALE 2 adds 1.5, 2.5; SCALE 4 adds 1.25, 1.75.
+ * other fractional scales mix blocks one device px apart */
 
 /* motion, sprite px per second */
 #define WALK_PPS    50

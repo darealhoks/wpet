@@ -6,7 +6,7 @@
 
 int  dial(const char *fmt);                         // main.c: fmt % (XDG_RUNTIME_DIR, WAYLAND_DISPLAY), or exits
 
-typedef struct { char name[32]; int x, y, w, h, scale; uint32_t id, gname, xid; } Out; // logical px; 0 if unplugged
+typedef struct { char name[32]; int x, y, w, h, scale, f; uint32_t id, gname, xid; } Out; // logical px; 0 if unplugged; f: preferred scale x120, 0 until a surface on it hears one
 int  wl_init(int n);                                // n pets; returns display fd; exits on failure
 int  wl_dispatch(void);                             // one blocking read; 1 if a redraw is due; exits on eof
 void wl_flush(void);                                // requests are only queued until this
@@ -21,7 +21,7 @@ typedef struct { const char *name; const char *const *xpm; int lines, w, h; Anim
 
 typedef struct { const Pet *pet; const char *const *rows; int w, h; uint32_t lut[256]; } Sprite; // w, h: logical px, cell x SCALE
 void sprite_init(Sprite *s, const Pet *p, int scale); // exits on a malformed sheet
-void sprite_blit(const Sprite *s, int col, int row, uint32_t *dst, int k); // k: output scale; dst: (w*k)x(h*k), all written
+void sprite_blit(const Sprite *s, int col, int row, uint32_t *dst, int bw, int bh); // dst: bw x bh device px, all written
 void wl_pet_show(int i, const Sprite *s, const Out *o, int col, int row, int x, int y); // pet i; sheet cell; x,y output-local logical px
 
 // the window manager backend, one src/$(WM).c: rects are output-local logical px within LIM, w and h

@@ -22,20 +22,23 @@ enum {
     PTR_EV_ENTER = 0, PTR_EV_LEAVE = 1, PTR_EV_BUTTON = 3,
     RELMGR_GET_RELATIVE_POINTER = 1, REL_EV_MOTION = 0,
     XDGMGR_GET_OUTPUT = 1, XDGOUT_DESTROY = 0, XDGOUT_EV_POS = 0, XDGOUT_EV_SIZE = 1,
+    VPORTER_GET_VIEWPORT = 1, VP_DESTROY = 0, VP_SET_DESTINATION = 2,
+    FRACMGR_GET_FRACTIONAL_SCALE = 1, FS_DESTROY = 0, FS_EV_PREFERRED_SCALE = 0,
     BTN_LEFT = 0x110, BTN_RIGHT = 0x111, BTN_MIDDLE = 0x112,
 };
 
 #define MAX_OUT 8
-#define MAX_SCALE 8 // times MAXPX in sprite.c: both buffers stay under 2^31 bytes
+#define MAX_SCALE 960 // x120; 8 x MAXPX in sprite.c keeps both buffers under 2^31 bytes
 
 // base: clear 1x1 layer surface at the output origin. surf: the sprite, a subsurface, moved by set_position
 // as a layer surface margin move makes river re-arrange the output and cycle the wm. over: pointer on surf
-typedef struct { uint32_t base, ls, surf, sub; const Out *out; int configured, over; } Surf;
+// vp, fs: surf's viewport and fractional scale, 0 without both globals
+typedef struct { uint32_t base, ls, surf, sub, vp, fs; const Out *out; int configured, over; } Surf;
 
 static int fd, rlen, dirty;
 static uint32_t next_id = ID_REGISTRY, rbuf[2048], wbuf[256];
 static int wlen, wfd = -1;          // words queued in wbuf; wfd rides the next flush as SCM_RIGHTS
-static uint32_t compositor, subcomp, shm, lshell, seat, relmgr, xdgmgr, sync_cb, pointer, relptr;
+static uint32_t compositor, subcomp, shm, lshell, seat, relmgr, xdgmgr, sync_cb, pointer, relptr, vporter, fracmgr;
 static const struct { const char *iface; uint32_t ver, *id; } globals[] = { // each one required
     { "wl_compositor", 4, &compositor },
     { "wl_subcompositor", 1, &subcomp },
@@ -53,7 +56,7 @@ typedef struct { // one pet's surfaces and buffers
     const Sprite *spr;
     uint32_t bufs[3], *pix;      // bufs[2]: one clear px, on every base and on a grabbed sprite left behind
     int busy[2], inked;          // inked: a buffer was drawn since the pool last gave its pages back
-    int scale, bw, bh, bytes;    // output scale both buffers were made for, size of one
+    int scale, bw, bh, bytes;    // scale x120 both buffers were made for, device px size of one
     int col, row, redraw;        // sheet cell; redraw: not drawn yet
     int mx, my, moved;           // subsurface position; moved: not sent yet
 } View;
@@ -111,6 +114,8 @@ static uint32_t wire_str(const uint8_t *body, uint32_t len, uint32_t off, const 
 
 static void drop(Surf *s) {
     if (s->ls) {
+        if (s->fs) REQ(s->fs, FS_DESTROY);
+        if (s->vp) REQ(s->vp, VP_DESTROY);
         REQ(s->sub, SUB_DESTROY);
         REQ(s->surf, SURFACE_DESTROY);
         REQ(s->ls, LS_DESTROY);
@@ -144,7 +149,7 @@ static void pet_commit(View *v) { // sends only what differs from what the compo
         v->moved = 0;
     }
     if (b >= 0) {
-        sprite_blit(v->spr, v->col, v->row, v->pix + b * v->bw * v->bh, v->scale);
+        sprite_blit(v->spr, v->col, v->row, v->pix + b * v->bw * v->bh, v->bw, v->bh);
         REQ(v->s.surf, SURFACE_ATTACH, v->bufs[b], 0, 0);
         REQ(v->s.surf, SURFACE_DAMAGE_BUFFER, 0, 0, v->bw, v->bh);
         REQ(v->s.surf, SURFACE_COMMIT);
@@ -152,6 +157,8 @@ static void pet_commit(View *v) { // sends only what differs from what the compo
         v->redraw = 0;
     }
 }
+
+static void shm_make(View *v, int f);
 
 static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len) {
     uint32_t a[4] = { 0 };
@@ -170,6 +177,8 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         for (int i = 0; i < LEN(globals); i++)
             if (!*globals[i].id && ver >= globals[i].ver && !strcmp(s, globals[i].iface))
                 *globals[i].id = gbind(a[0], s, globals[i].ver);
+        if (!vporter && !strcmp(s, "wp_viewporter")) vporter = gbind(a[0], s, 1);
+        if (!fracmgr && !strcmp(s, "wp_fractional_scale_manager_v1")) fracmgr = gbind(a[0], s, 1);
         if (!strcmp(s, "wl_output") && ver >= 4) {
             Out *o = outs;
             while (o < outs + MAX_OUT && o->id) o++;
@@ -223,6 +232,15 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
         return;
     }
     for (View *v = views; v < views + nview; v++) {
+        if (obj == v->s.fs) {
+            if (op != FS_EV_PREFERRED_SCALE || len < 4 || a[0] < 120 || a[0] > MAX_SCALE) return;
+            outs[v->s.out - outs].f = (int)a[0]; // the next pet spawned there starts at it
+            if (v->scale == (int)a[0]) return;
+            shm_make(v, (int)a[0]); // same surface: a new one would start at the guess again
+            v->redraw = 1;
+            if (v->s.configured) pet_commit(v);
+            return;
+        }
         if (obj == v->bufs[0] || obj == v->bufs[1]) {
             v->busy[obj == v->bufs[1]] = 0;
             if (v->s.configured) pet_commit(v); // a frame skipped while both were busy
@@ -242,7 +260,7 @@ static void handle(uint32_t obj, uint16_t op, const uint8_t *body, uint32_t len)
     for (Out *o = outs; o < outs + MAX_OUT; o++) {
         if (obj == o->id && op == OUTPUT_EV_NAME && wire_str(body, len, 0, &s)) {
             snprintf(o->name, sizeof o->name, "%s", s);
-        } else if (obj == o->id && op == OUTPUT_EV_SCALE && len >= 4 && a[0] >= 1 && a[0] <= MAX_SCALE) {
+        } else if (obj == o->id && op == OUTPUT_EV_SCALE && len >= 4 && a[0] >= 1 && a[0] <= MAX_SCALE / 120) {
             o->scale = (int)a[0];
         } else if (obj == o->xid && op == XDGOUT_EV_POS && len >= 8 && lim(a[0], -LIM) && lim(a[1], -LIM)) {
             o->x = (int32_t)a[0];
@@ -315,12 +333,12 @@ const Out *wl_out_at(const Out *o, int *x, int *y) {
     return NULL;
 }
 
-static void shm_make(View *v, int k) { // a fresh pool for output scale k: two sprite-sized buffers, then the clear px
+static void shm_make(View *v, int f) { // a fresh pool for scale f x120: two sprite-sized buffers, then the clear px
     for (int i = 0; v->pix && i < 3; i++) REQ(v->bufs[i], BUFFER_DESTROY);
     if (v->pix) munmap(v->pix, (size_t)v->bytes * 2);
-    v->scale = k;
-    v->bw = v->spr->w * k;
-    v->bh = v->spr->h * k;
+    v->scale = f;
+    v->bw = (v->spr->w * f + 60) / 120; // rounded as wp_fractional_scale_v1 asks
+    v->bh = (v->spr->h * f + 60) / 120;
     v->bytes = v->bw * v->bh * 4;
     int mfd = memfd_create("wpet", MFD_CLOEXEC);
     if (mfd < 0 || ftruncate(mfd, v->bytes * 2 + 4) < 0) err(1, "memfd");
@@ -346,12 +364,14 @@ void wl_pet_show(int i, const Sprite *spr, const Out *o, int c, int r, int x, in
     v->moved |= x != v->mx || y != v->my;
     v->mx = x;
     v->my = y;
-    if (v->s.out == o && v->scale == o->scale) {
+    int f = vporter && fracmgr && o->f ? o->f : o->scale * 120; // wl_output rounds a fractional scale up
+    if (v->s.out == o && v->scale == f) {
         if (v->s.configured) pet_commit(v);
         return;
     }
     if (grab.surf && grab.surf == v->s.surf) { // crossing mid-drag: old surface keeps the grab, pet gets a new one
         REQ(v->s.surf, SURFACE_SET_BUFFER_SCALE, 1); // the clear px is a whole buffer only at scale 1
+        if (v->s.vp) REQ(v->s.vp, VP_SET_DESTINATION, (uint32_t)-1, (uint32_t)-1);
         REQ(v->s.surf, SURFACE_ATTACH, v->bufs[2], 0, 0);
         REQ(v->s.surf, SURFACE_DAMAGE_BUFFER, 0, 0, 1, 1);
         REQ(v->s.surf, SURFACE_COMMIT);
@@ -360,7 +380,7 @@ void wl_pet_show(int i, const Sprite *spr, const Out *o, int c, int r, int x, in
         drop(&v->s);
         v->busy[0] = v->busy[1] = 0;   // surface gone, the compositor drops its hold on them
     }
-    if (v->scale != o->scale) shm_make(v, o->scale);
+    if (v->scale != f) shm_make(v, f);
     Surf *s = &v->s;
     *s = (Surf){ .out = o };
     v->redraw = 1;
@@ -377,7 +397,11 @@ void wl_pet_show(int i, const Sprite *spr, const Out *o, int c, int r, int x, in
     REQ(s->ls, LS_SET_ANCHOR, ANCHOR_TOP | ANCHOR_LEFT);
     REQ(s->ls, LS_SET_EXCLUSIVE_ZONE, (uint32_t)-1);
     REQ(compositor, COMPOSITOR_CREATE_SURFACE, s->surf = new_id());
-    REQ(s->surf, SURFACE_SET_BUFFER_SCALE, o->scale);
+    if (vporter && fracmgr) {
+        REQ(vporter, VPORTER_GET_VIEWPORT, s->vp = new_id(), s->surf);
+        REQ(s->vp, VP_SET_DESTINATION, (uint32_t)spr->w, (uint32_t)spr->h);
+        REQ(fracmgr, FRACMGR_GET_FRACTIONAL_SCALE, s->fs = new_id(), s->surf);
+    } else REQ(s->surf, SURFACE_SET_BUFFER_SCALE, o->scale);
     REQ(subcomp, SUBCOMP_GET_SUBSURFACE, s->sub = new_id(), s->surf, s->base);
     REQ(s->sub, SUB_SET_DESYNC); // frames commit without the base
     REQ(s->base, SURFACE_COMMIT);

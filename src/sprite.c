@@ -45,14 +45,13 @@ void sprite_init(Sprite *s, const Pet *p, int k) { // checks the whole sheet, so
     s->h = p->h * k;
 }
 
-void sprite_blit(const Sprite *s, int col, int row, uint32_t *dst, int k) {
+void sprite_blit(const Sprite *s, int col, int row, uint32_t *dst, int bw, int bh) {
     int cw = s->pet->w, ch = s->pet->h;
-    k *= s->w / cw; // SCALE
-    for (int y = row * ch; y < (row + 1) * ch; y++) {
-        const unsigned char *r = (const unsigned char *)s->rows[y] + col * cw;
-        uint32_t *line = dst;
-        for (int i = 0; i < cw; i++)
-            for (int j = 0; j < k; j++) *dst++ = s->lut[r[i]];
-        for (int j = 1; j < k; j++, dst += cw * k) memcpy(dst, line, (size_t)(cw * k) * 4);
+    for (int y = 0, prev = -1; y < bh; y++, dst += bw) { // nearest sprite px: blocks differ by 1 at a fractional scale
+        int sy = y * ch / bh;
+        if (sy == prev) { memcpy(dst, dst - bw, (size_t)bw * 4); continue; }
+        const unsigned char *r = (const unsigned char *)s->rows[row * ch + sy] + col * cw;
+        for (int x = 0; x < bw; x++) dst[x] = s->lut[r[x * cw / bw]];
+        prev = sy;
     }
 }

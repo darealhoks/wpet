@@ -41,8 +41,10 @@ Configuration
 -------------
 The configuration of wpet is done by editing config.h (copied from
 config.def.h on the first make) and recompiling. SCALE is logical px per
-sprite px; the output scale multiplies it. A pet not listed in pets[] is not
-compiled in.
+sprite px; the output scale multiplies it. At a fractional output scale the
+sprite stays sharp but its px are even only where SCALE times the scale is
+whole: SCALE 2 at 1.5 or 2.5, SCALE 4 at 1.25 or 1.75. A pet not listed in
+pets[] is not compiled in.
 
 
 Adding a pet
@@ -72,5 +74,6 @@ Build it with make WM=<name>.
 
 Bugs
 ----
-- fractional output scale is not supported
+- at a fractional output scale the compositor may smooth the sprite where its
+  position falls between device px
 - a resting cursor the pet walks under is not noticed until it moves
