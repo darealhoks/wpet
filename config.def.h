@@ -1,4 +1,4 @@
-#define SCALE       3    // logical px per sprite px, integer; output scale multiplies it
+#define SCALE       2    // logical px per sprite px, integer; output scale multiplies it
 #define WALK_PPS    50   // sprite px per second
 #define FALL_PPS    300
 #define CLIMB_PPS   40
