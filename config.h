@@ -1,4 +1,4 @@
-#define SCALE       1    // logical px per sprite px, integer; output scale multiplies it
+#define SCALE       3    // logical px per sprite px, integer; output scale multiplies it
 #define WALK_PPS    50   // sprite px per second
 #define FALL_PPS    300
 #define CLIMB_PPS   40
@@ -14,7 +14,7 @@
 #define SLEEP_LOOPS 5
 
 #include "pets/neko.xpm"
-
+#include "pets/triang.xpm"
 // first entry is default. name, sheet, lines, cell w, cell h; per anim: row, frames, ms per frame
 static const Pet pets[] = {
     { "neko", neko, LEN(neko), 32, 32, {
@@ -26,5 +26,15 @@ static const Pet pets[] = {
         [CLIMB] = { 5, 2, 100 },    // up
         [DRAG]  = { 6, 6, 200 },
         [HAPPY] = { 7, 6, 200 },
+    } },
+    { "triang", triang, LEN(triang), 13, 13, {
+        [STAND] = { 0, 3, 200 },
+        [SLEEP] = { 1, 3, 200 },
+        [WALK]  = { 2, 3, 100 },
+        [WEST]  = { 3, 3, 100 },
+        [FALL]  = { 4, 3, 100 },
+        [CLIMB] = { 5, 3, 100 },
+        [DRAG]  = { 6, 3, 200 },
+        [HAPPY] = { 7, 3, 200 },
     } },
 };
